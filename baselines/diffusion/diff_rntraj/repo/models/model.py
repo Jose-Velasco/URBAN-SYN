@@ -7,6 +7,8 @@ from copy import deepcopy
 import copy
 from models.diff_module import diff_CSDI
 from models.diff_util import diff_forward_x0_constraint, cal_x0_from_noise_ddpm
+# Change for Diff-RNTraj (NYC): graph-constrained decoding (generate_data.py --decode graph)
+from models.diff_util import graph_decode
 
 class Diff_RNTraj(nn.Module):
     def __init__(self, diff_model, diffusion_hyperparams):
@@ -14,29 +16,44 @@ class Diff_RNTraj(nn.Module):
         self.diff_model = diff_model
         self.diffusion_param = diffusion_hyperparams
         
-    def forward(self, spatial_A_trans, SE, src_eid_seqs, src_rate_seqs):
+    def forward(self, spatial_A_trans, SE, src_eid_seqs, src_rate_seqs, **spatial):
         """
         spatial_A_trans: UTGraph
         SE: pre-trained road segment representation
         src_eid_seqs: road segment sequence of RNTraj
         src_rate_seqs: moving rate of RNTraj
+        Change for Diff-RNTraj (NYC): spatial = spatial_loss, spatial_weight, spatial_topk, spatial_tau
+        (see models/diff_util.py); also returns the transition stats.
         """
         batchsize, max_src_len = src_eid_seqs.shape
-        
+
         id_embed = SE[src_eid_seqs]  # B, T, d
         input_data = torch.cat((id_embed, src_rate_seqs.unsqueeze(-1)), -1)  # B, T, d+1
-        
-        diff_noise, const_loss, x0_loss = diff_forward_x0_constraint(self.diff_model, input_data, self.diffusion_param, SE, spatial_A_trans)
-        
-        return diff_noise, const_loss, x0_loss
 
-    def generate_data(self, spatial_A_trans, SE, batchsize, length, pre_dim):
+        # diff_noise, const_loss, x0_loss = diff_forward_x0_constraint(self.diff_model, input_data, self.diffusion_param, SE, spatial_A_trans)
+        diff_noise, const_loss, x0_loss, stats = diff_forward_x0_constraint(self.diff_model, input_data, self.diffusion_param, SE, spatial_A_trans, **spatial)
+
+        return diff_noise, const_loss, x0_loss, stats
+
+    # def generate_data(self, spatial_A_trans, SE, batchsize, length, pre_dim):
+    # Change for Diff-RNTraj (NYC): decode = 'argmax' (the original) or 'graph' (see models/diff_util.py)
+    def generate_data(self, spatial_A_trans, SE, batchsize, length, pre_dim, decode='argmax',
+                      decode_topk=8, decode_tau=0.1, decode_penalty=1e3):
         
         """Ggenerate data"""
         
         x0 = cal_x0_from_noise_ddpm(self.diff_model, self.diffusion_param, batchsize, length, pre_dim + 1)  # B, T, 65
         x0_road = x0[:,:,:pre_dim]  # B, T, 64
         B, T, F = x0_road.shape
+
+        # Change for Diff-RNTraj (NYC): graph-constrained decoding; counts in self.decode_stats
+        if decode == 'graph':
+            roads, kept = graph_decode(x0_road, SE, spatial_A_trans, decode_topk, decode_tau, decode_penalty)
+            stats = getattr(self, 'decode_stats', {'moves': 0, 'invalid_kept': 0})
+            stats['moves'] += B * (T - 1)
+            stats['invalid_kept'] += kept
+            self.decode_stats = stats
+            return roads, x0[:,:,pre_dim]
 
         x0_road_shape = x0_road.reshape(B*T, F)
 
