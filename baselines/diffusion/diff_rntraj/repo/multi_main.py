@@ -47,18 +47,24 @@ if __name__ == '__main__':
     parser.add_argument('--beta_end', type=float, default=0.02, help='max beta')
     parser.add_argument('--pre_trained_dim', type=int, default=64, help='pre-trained dim of the road segment')
     parser.add_argument('--rdcl', type=int, default=10, help='stack layers on the denoise network')
-    # Change for Diff-RNTraj (NYC): L3 version and settings (models/diff_util.py, baseline README), and the
-    # data and model folders, so runs (e.g. both L3 versions, or other intervals) sit side by side.
+    # Connectivity experiment change: L3 version and soft L3 settings (models/diff_util.py).
     # generate_data.py takes the same options.
     parser.add_argument('--spatial_loss', choices=['original', 'soft'], default='original',
                         help="L3: 'original' = the authors' count (no gradient), 'soft' = L3 with a gradient")
     parser.add_argument('--spatial_weight', type=float, default=1.0, help='weight of the soft L3')
     parser.add_argument('--spatial_topk', type=int, default=8, help='candidate roads per point in the soft L3')
     parser.add_argument('--spatial_tau', type=float, default=0.1, help='softmax temperature in the soft L3 (on cosine similarity)')
+    # Connectivity experiment change: L3 warm-up. Weight 0 for --spatial_start epochs, then rises linearly to
+    # --spatial_weight over --spatial_ramp epochs (w = 1.0 from the start collapsed onto one road).
+    parser.add_argument('--spatial_start', type=int, default=0, help='epochs before the soft L3 starts (weight 0)')
+    parser.add_argument('--spatial_ramp', type=int, default=0, help='epochs over which the soft L3 weight rises to --spatial_weight')
+    # Connectivity experiment change: road embedding file (e.g. road_embed_w2.txt, skip-gram window 2)
+    parser.add_argument('--road_embed', type=str, default='road_embed.txt', help="road embedding file in <data_dir>/graph/ (default road_embed.txt; e.g. road_embed_w2.txt from train_road_embed.py --window-size 2 --output-name road_embed_w2.txt)")
+    # Change for Diff-RNTraj (NYC): data and model folders, so runs (e.g. other intervals) sit side by side
     parser.add_argument('--data_dir', type=str, default=None, help='data folder (default ./data/NYC/ for NYC)')
     parser.add_argument('--run_name', type=str, default=None, help='model folder results/<run_name>/ (default: the dataset name)')
-    # Change for Diff-RNTraj (NYC): generate_data.py's road decoding options, accepted here so both scripts can be
-    # given the same arguments (they don't change training)
+    # Connectivity experiment change: generate_data.py's decoding options, accepted (unused) so both scripts take the
+    # same arguments
     parser.add_argument('--decode', choices=['argmax', 'graph'], default='argmax', help='as in generate_data.py (unused here)')
     parser.add_argument('--decode_topk', type=int, default=8, help='as in generate_data.py (unused here)')
     parser.add_argument('--decode_tau', type=float, default=0.1, help='as in generate_data.py (unused here)')
@@ -165,9 +171,11 @@ if __name__ == '__main__':
     # assert opts.dataset in ['Porto', 'Chengdu'], 'Check dataset name if in [Porto, Chengdu]'
     # Change for Diff-RNTraj (NYC): allow NYC
     assert opts.dataset in ['Porto', 'Chengdu', 'NYC'], 'Check dataset name if in [Porto, Chengdu, NYC]'
-    # Change for Diff-RNTraj (NYC): L3 settings go with the other settings (and into logging.txt)
+    # Connectivity experiment change: L3, warm-up and road embedding settings, logged with the others
     args_dict.update({'spatial_loss': opts.spatial_loss, 'spatial_weight': opts.spatial_weight,
-                      'spatial_topk': opts.spatial_topk, 'spatial_tau': opts.spatial_tau})
+                      'spatial_topk': opts.spatial_topk, 'spatial_tau': opts.spatial_tau,
+                      'spatial_start': opts.spatial_start, 'spatial_ramp': opts.spatial_ramp,
+                      'road_embed': opts.road_embed})
 
     args.update(args_dict)
 
@@ -206,7 +214,9 @@ if __name__ == '__main__':
     # UTG_file = path_dir + 'graph/graph_A.csv'
     # Change for Diff-RNTraj (NYC): read the UTGraph from the edge list, not the dense graph_A.csv
     UTG_file = path_dir + 'graph/graph_edge.edgelist'
-    pre_trained_road = path_dir + 'graph/road_embed.txt'
+    # pre_trained_road = path_dir + 'graph/road_embed.txt'
+    # Connectivity experiment change: --road_embed picks the file
+    pre_trained_road = path_dir + 'graph/' + opts.road_embed
     if test_flag:
         train_trajs_dir = path_dir + 'gen_debug/'
     else:
@@ -281,7 +291,7 @@ if __name__ == '__main__':
         f.write('model' + str(model) + '\n')
         
     ls_train_loss, ls_train_const_loss, ls_train_diff_loss, ls_train_x0_loss = [], [], [], []
-    # Change for Diff-RNTraj (NYC): share of consecutive argmax roads that are not UTGraph edges / stay on the same road
+    # Connectivity experiment change: logged shares of argmax moves that are not UTGraph edges / stay on the same road
     ls_train_invalid, ls_train_same_road = [], []
     
     dict_train_loss = {}
@@ -301,8 +311,17 @@ if __name__ == '__main__':
     scheduler = StepLR(optimizer, 
                 step_size = max(3, args.n_epochs // 10), # Period of learning rate decay
                 gamma = 0.5)
+    # Connectivity experiment change: L3 weight for each epoch (warm-up, see --spatial_start / --spatial_ramp)
+    full_weight = opts.spatial_weight
+    full_from = opts.spatial_start + opts.spatial_ramp       # first epoch (0-based) at full weight
     for epoch in tqdm(range(args.n_epochs)):
         start_time = time.time()
+        if epoch < opts.spatial_start:
+            args['spatial_weight'] = 0.0
+        elif epoch < full_from:
+            args['spatial_weight'] = full_weight * (epoch - opts.spatial_start + 1) / opts.spatial_ramp
+        else:
+            args['spatial_weight'] = full_weight
 
         # new_log_vars, train_loss, train_const_loss, train_diff_loss, train_x0_loss = \
         new_log_vars, train_loss, train_const_loss, train_diff_loss, train_x0_loss, train_invalid, train_same_road = \
@@ -327,19 +346,24 @@ if __name__ == '__main__':
         end_time = time.time()
         epoch_mins, epoch_secs = epoch_time(start_time, end_time)
 
-        if train_loss < best_loss:
+        # if train_loss < best_loss:
+        # Connectivity experiment change: best model only from epochs at full L3 weight (the total loss includes L3)
+        if train_loss < best_loss and epoch >= full_from:
             best_loss = train_loss
             print("saveing.....")
             torch.save(model.state_dict(), model_save_path + 'val-best-model.pt')
 
         logging.info('Epoch: ' + str(epoch + 1) + ' Time: ' + str(epoch_mins) + 'm' + str(epoch_secs) + 's')
+        # Connectivity experiment change: log the L3 weight while it warms up
+        if opts.spatial_start or opts.spatial_ramp:
+            logging.info('\tSpatial weight:' + str(args['spatial_weight']))
         weights = [torch.exp(weight) ** 0.5 for weight in new_log_vars]
         logging.info('log_vars:' + str(weights))
         logging.info('\tTrain Loss:' + str(train_loss) +
                         '\tTrain Const Loss:' + str(train_const_loss) +
                         '\tTrain Diff Loss:' + str(train_diff_loss) +
                         '\tTrain X0 Loss:' + str(train_x0_loss) +
-                        # Change for Diff-RNTraj (NYC): the two shares
+                        # Connectivity experiment change: the two shares
                         '\tInvalid Share:' + str(train_invalid) +
                         '\tSame Road Share:' + str(train_same_road))
         with open(model_save_path+'logging.txt', 'a+') as f:
@@ -348,7 +372,7 @@ if __name__ == '__main__':
                         '\tTrain Const Loss:' + str(train_const_loss) +
                         '\tTrain Diff Loss:' + str(train_diff_loss) +
                         '\tTrain X0 Loss:' + str(train_x0_loss) +
-                        # Change for Diff-RNTraj (NYC): the two shares
+                        # Connectivity experiment change: the two shares
                         '\tInvalid Share:' + str(train_invalid) +
                         '\tSame Road Share:' + str(train_same_road) +
                         '\n')

@@ -22,7 +22,7 @@
 # If repo/data/NYC/graph/road_embed.txt is missing (pipeline run locally only up to the graph
 # step, e.g. on a computer without an NVIDIA GPU), the job trains the road embedding first.
 #
-# Spatial validity loss (L3, see the README): SPATIAL_LOSS picks the version.
+# Connectivity experiment change: spatial validity loss (L3, see the README). SPATIAL_LOSS picks the version.
 #   original  (default) the authors' L3: a count with no gradient, so the model never learns from it (every
 #             run so far). Outputs in repo/results/NYC/ and repo/generate_data/NYC/, as above.
 #   soft      L3 with a gradient. Outputs in repo/results/NYC_soft/ and repo/generate_data/NYC_soft/.
@@ -64,6 +64,7 @@ if ! container python -c "import torch; torch.zeros(1).cuda()" >/dev/null 2>&1; 
 fi
 hms() { printf '%dh %02dm %02ds' $(($1 / 3600)) $(($1 % 3600 / 60)) $(($1 % 60)); }
 
+# Connectivity experiment change: L3 version and its model / output folder name
 SPATIAL_LOSS=${SPATIAL_LOSS:-original}
 case "$SPATIAL_LOSS" in
     original) RUN_NAME=${RUN_NAME:-NYC} ;;

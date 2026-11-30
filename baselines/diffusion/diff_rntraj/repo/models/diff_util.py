@@ -13,14 +13,11 @@ def std_normal(size):
 
     return torch.normal(0, 1, size=size).cuda()
 
-# Change for Diff-RNTraj (NYC): spatial validity loss (L3, Eq. 21 of the paper) in two versions.
-# 'original': the authors' L3. It takes the most similar road (argmax) at every point and counts the
-#   consecutive pairs that are not UTGraph edges. argmax and the edge test have no gradient, so the count
-#   is a constant in the loss and the model never learns from it (github.com/wtl52656/Diff-RNTraj/issues/9);
-#   training follows L1 + L2 only. Kept unchanged so earlier runs can be reproduced.
-# 'soft': L3 with a gradient. Each point gets a softmax over its top-k candidate roads (cosine similarity
-#   / tau), and the loss is the expected share of consecutive pairs that are not UTGraph edges, times
-#   spatial_weight. As tau -> 0 it becomes the share of invalid argmax pairs, i.e. the paper's L3 / (T-1).
+# Connectivity experiment change: spatial validity loss (L3, Eq. 21 of the paper) in two versions.
+#   'original': the authors' count of non-UTGraph moves after argmax. It has no gradient, so training ignores
+#               it (github.com/wtl52656/Diff-RNTraj/issues/9). Kept to reproduce earlier runs.
+#   'soft': expected share of non-UTGraph moves, from a softmax over each point's top-k roads (cosine / tau),
+#           times spatial_weight. Differentiable.
 SPATIAL_LOSSES = ('original', 'soft')
 
 
@@ -69,14 +66,10 @@ def soft_spatial_loss(x0_hat, SE, spatial_A_trans, idx, tau=0.1):
 # End change
 
 
-# Change for Diff-RNTraj (NYC): graph-constrained road decoding at generation (generate_data.py --decode graph).
-# The original turns every generated point into its most similar road on its own (argmax), so nothing stops
-# consecutive points from jumping between roads that are not connected. 'graph' picks the whole road sequence
-# at once (Viterbi): every point keeps its decode_topk most similar roads, scored by log softmax(cosine / tau),
-# and a move from one road to the next costs nothing if it is a UTGraph edge (a transition seen in the training
-# trips, the same graph as L3) or stays on the same road, and decode_penalty otherwise. With the large default
-# penalty it is the most similar sequence with as few invalid moves as possible (none when a valid path exists
-# among the candidates); with decode_penalty 0 it is the same as argmax. Only the road IDs change, not the rates.
+# Connectivity experiment change: graph decoding at generation (generate_data.py --decode graph).
+# Argmax picks each point's road on its own, so consecutive roads can be unconnected. Viterbi picks the whole
+# sequence from each point's top-k roads: score = log softmax(cosine / tau), and a move costs 0 if it is a
+# UTGraph edge or the same road, else -decode_penalty. Only road IDs change, not rates.
 DECODES = ('argmax', 'graph')
 
 
@@ -123,9 +116,8 @@ def diff_forward_x0_constraint(net, x, diffusion_hyperparams, SE, spatial_A_tran
                                spatial_loss='original', spatial_weight=1.0, spatial_topk=8, spatial_tau=0.1):
     """
     x: vectorized RNTraj
-    Change for Diff-RNTraj (NYC): spatial_loss picks the L3 version ('original' or 'soft', see above).
-    Returns (L1, L3, L2, stats); stats has the share of consecutive argmax roads that are not UTGraph
-    edges ('invalid') and that stay on the same road ('same_road'), logged in both versions.
+    Connectivity experiment change: spatial_loss picks the L3 version ('original' or 'soft', see above).
+    Returns (L1, L3, L2, stats); stats = share of argmax moves that are invalid / stay on the same road.
     """
     assert spatial_loss in SPATIAL_LOSSES, spatial_loss
     _dh = diffusion_hyperparams
@@ -150,7 +142,7 @@ def diff_forward_x0_constraint(net, x, diffusion_hyperparams, SE, spatial_A_tran
     x0_hat = x0_hat[:,:,:L-1]  # B, T, F
     x0_loss = noise_func(x0_hat, x[:,:,:L-1])
 
-    # Change for Diff-RNTraj (NYC): the authors' L3 below runs unchanged for spatial_loss='original'
+    # Connectivity experiment change: the authors' L3, unchanged, for spatial_loss='original'
     if spatial_loss == 'original':
         id_sim = torch.einsum('btf,nf->btn',x0_hat,SE)
         id_sim = id_sim.argmax(-1)
@@ -163,7 +155,7 @@ def diff_forward_x0_constraint(net, x, diffusion_hyperparams, SE, spatial_A_tran
         mask = ~torch.isin(pair_keys, spatial_A_trans)
         loss = torch.sum(mask).float()
         same = id_sim[:, :-1] == id_sim[:, 1:]
-    # Change for Diff-RNTraj (NYC): L3 with a gradient
+    # Connectivity experiment change: soft L3 (with a gradient)
     else:
         id_sim, idx = candidate_roads(x0_hat, SE, spatial_topk)
         mask, same = transition_stats(id_sim, spatial_A_trans)

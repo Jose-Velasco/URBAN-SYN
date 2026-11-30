@@ -7,7 +7,7 @@ from copy import deepcopy
 import copy
 from models.diff_module import diff_CSDI
 from models.diff_util import diff_forward_x0_constraint, cal_x0_from_noise_ddpm
-# Change for Diff-RNTraj (NYC): graph-constrained decoding (generate_data.py --decode graph)
+# Connectivity experiment change: graph decoding (generate_data.py --decode graph)
 from models.diff_util import graph_decode
 
 class Diff_RNTraj(nn.Module):
@@ -22,8 +22,8 @@ class Diff_RNTraj(nn.Module):
         SE: pre-trained road segment representation
         src_eid_seqs: road segment sequence of RNTraj
         src_rate_seqs: moving rate of RNTraj
-        Change for Diff-RNTraj (NYC): spatial = spatial_loss, spatial_weight, spatial_topk, spatial_tau
-        (see models/diff_util.py); also returns the transition stats.
+        Connectivity experiment change: spatial = the L3 settings (spatial_loss, spatial_weight, spatial_topk,
+        spatial_tau; models/diff_util.py); also returns the transition stats.
         """
         batchsize, max_src_len = src_eid_seqs.shape
 
@@ -36,7 +36,7 @@ class Diff_RNTraj(nn.Module):
         return diff_noise, const_loss, x0_loss, stats
 
     # def generate_data(self, spatial_A_trans, SE, batchsize, length, pre_dim):
-    # Change for Diff-RNTraj (NYC): decode = 'argmax' (the original) or 'graph' (see models/diff_util.py)
+    # Connectivity experiment change: decode = 'argmax' (the original) or 'graph' (Viterbi, models/diff_util.py)
     def generate_data(self, spatial_A_trans, SE, batchsize, length, pre_dim, decode='argmax',
                       decode_topk=8, decode_tau=0.1, decode_penalty=1e3):
         
@@ -46,7 +46,7 @@ class Diff_RNTraj(nn.Module):
         x0_road = x0[:,:,:pre_dim]  # B, T, 64
         B, T, F = x0_road.shape
 
-        # Change for Diff-RNTraj (NYC): graph-constrained decoding; counts in self.decode_stats
+        # Connectivity experiment change: graph decoding; counts the invalid moves it had to keep in self.decode_stats
         if decode == 'graph':
             roads, kept = graph_decode(x0_road, SE, spatial_A_trans, decode_topk, decode_tau, decode_penalty)
             stats = getattr(self, 'decode_stats', {'moves': 0, 'invalid_kept': 0})

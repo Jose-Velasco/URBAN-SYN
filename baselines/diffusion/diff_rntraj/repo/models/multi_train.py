@@ -42,7 +42,7 @@ def train(model, spatial_A_trans, SE, all_eids, all_rates, optimizer, log_vars, 
     epoch_const_loss = 0
     epoch_diff_loss = 0
     epoch_x0_loss = 0
-    # Change for Diff-RNTraj (NYC): L3 version and settings (models/diff_util.py), and two logged shares
+    # Connectivity experiment change: L3 settings (models/diff_util.py) and two logged shares
     spatial = {k: parameters[k] for k in ('spatial_loss', 'spatial_weight', 'spatial_topk', 'spatial_tau') if k in parameters}
     epoch_invalid = 0
     epoch_same_road = 0
@@ -83,8 +83,8 @@ def train(model, spatial_A_trans, SE, all_eids, all_rates, optimizer, log_vars, 
         curr_time = time.time()
         optimizer.zero_grad()
         # diff_loss, const_loss, x0_loss = model(spatial_A_trans, SE, src_eid_seqs, src_rate_seqs)  # T, B, id_size   and    T, B, 1
-        # Change for Diff-RNTraj (NYC): const_loss is L3, the authors' count (no gradient) with
-        # spatial_loss='original', or spatial_weight * the soft L3 (with a gradient) with 'soft'
+        # Connectivity experiment change: const_loss is L3: the authors' count (no gradient) for 'original',
+        # spatial_weight * soft L3 for 'soft'
         diff_loss, const_loss, x0_loss, stats = model(spatial_A_trans, SE, src_eid_seqs, src_rate_seqs, **spatial)
 
         ttl_loss = diff_loss + const_loss + x0_loss
@@ -147,7 +147,7 @@ def generate_data(model, spatial_A_trans, rn_dict, parameters, SE):
                 else:
                     _curr_batch = curr_batch
                 # ids, rates = model.generate_data(spatial_A_trans, SE, _curr_batch, curr_length, parameters.pre_trained_dim)
-                # Change for Diff-RNTraj (NYC): road decoding (generate_data.py --decode)
+                # Connectivity experiment change: road decoding, argmax or graph (generate_data.py --decode)
                 ids, rates = model.generate_data(spatial_A_trans, SE, _curr_batch, curr_length, parameters.pre_trained_dim,
                                                  parameters.get('decode', 'argmax'), parameters.get('decode_topk', 8),
                                                  parameters.get('decode_tau', 0.1), parameters.get('decode_penalty', 1e3))
@@ -162,7 +162,7 @@ def generate_data(model, spatial_A_trans, rn_dict, parameters, SE):
                 # program after the first batch of any length needing more than 256 trajectories.
             # print(output_seqs)
         # exit()
-    # Change for Diff-RNTraj (NYC): how often graph decoding had to keep a move that is not a UTGraph edge
+    # Connectivity experiment change: how often graph decoding had to keep a non-UTGraph move
     stats = getattr(model, 'decode_stats', None)
     if stats and stats['moves']:
         print('graph decoding: {:,} of {:,} moves kept although not UTGraph edges ({:.2%}; no valid path among '
