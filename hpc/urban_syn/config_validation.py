@@ -83,8 +83,8 @@ class StudySettings(BaseModel):
     def require_variant_composition(self) -> StudySettings:
         if self.graph_variant is not None and self.composition is None:
             raise ValueError("A graph_variant requires study.composition.")
-        if self.scorer_variant is not None and self.graph_variant != "reduced_utgraph":
-            raise ValueError("The scorer variant requires the Reduced UTGraph study.")
+        if self.scorer_variant is not None and self.composition is None:
+            raise ValueError("A scorer_variant requires study.composition.")
         return self
 
 
@@ -401,7 +401,8 @@ def validate_source_graph(
         source_type = source["pretraining"].get("decoder", {}).get("type", "mlp")
         if source_type != (expected_type or "mlp"):
             raise ValueError(f"Pretraining source '{source_name}' has a mismatched scorer type.")
-        if joint_yaml.get("dataset", {}).get("type") == "reduced_utgraph":
+        if (joint_yaml.get("dataset", {}).get("type") == "reduced_utgraph"
+                or expected_type == "dot_product"):
             source_profile = source.get("tracking", {}).get("tags", {}).get("profile")
             joint_profile = joint.get("tracking", {}).get("tags", {}).get("profile")
             if source_profile != joint_profile:

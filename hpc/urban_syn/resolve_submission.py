@@ -224,8 +224,17 @@ def resolve_submission(
                 pretrain_job_name += "-s"
 
     if settings.scorer_variant == "dot_product":
-        job_name = job_name.replace("us-ut-", "us-ut-dp-", 1)
-        pretrain_job_name = pretrain_job_name.replace("us-ut-", "us-ut-dp-", 1)
+        if settings.graph_variant == "reduced_utgraph":
+            job_name = job_name.replace("us-ut-", "us-ut-dp-", 1)
+            pretrain_job_name = pretrain_job_name.replace("us-ut-", "us-ut-dp-", 1)
+        else:
+            job_name = job_name.replace("us-", "us-full-dp-", 1)
+            pretrain_job_name = pretrain_job_name.replace("us-", "us-full-dp-", 1)
+            if data["tracking"]["tags"].get("profile") == "smoke":
+                if pipeline == "link_pretrain":
+                    job_name += "-s"
+                elif pretrain_job_name:
+                    pretrain_job_name += "-s"
 
     encoder_checkpoint = ""
     source_run = ""

@@ -67,8 +67,8 @@ def compose_experiment(
 
     overrides = _composition_overrides(preset, graph_variant)
     if scorer_variant is not None:
-        if scorer_variant != "dot_product" or graph_variant != "reduced_utgraph":
-            raise ValueError("Unsupported scorer variant or graph combination.")
+        if scorer_variant != "dot_product":
+            raise ValueError(f"Unsupported scorer variant: {scorer_variant!r}")
         overrides.append(f"scorer_variant={scorer_variant}")
     with initialize_config_dir(config_dir=str(config_dir), version_base="1.3"):
         composed = compose(config_name="base", overrides=overrides)

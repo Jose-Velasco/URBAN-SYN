@@ -1,14 +1,16 @@
 # @package _global_
-# Applied after the Reduced UTGraph variant. The checkpoint defines the scorer;
-# expected_type prevents accidental use of a different scorer in this study.
+# The selected graph variant supplies graph_type; physical presets use full.
 experiment:
-  name: nyc_reduced_utgraph_dot_product_${tracking.tags.gnn_architecture}_${tracking.tags.strategy}_${oc.select:tracking.tags.profile,full}
+  name: nyc_${oc.select:tracking.tags.graph_type,full}_dot_product_${tracking.tags.gnn_architecture}_${tracking.tags.strategy}_${oc.select:tracking.tags.profile,full}
 model:
   connectivity_scorer:
     expected_type: dot_product
 tracking:
-  experiment_name: urban_syn_nyc_reduced_utgraph_dot_product_connectivity_comparison
+  experiment_name: urban_syn_nyc_${oc.select:tracking.tags.graph_type,full}_dot_product_connectivity_comparison
+  run_name: ${experiment.name}
   tags:
     scorer_type: dot_product
     scorer: parameter_free_dot_product
     comparison: connectivity_regularization
+generation:
+  output_name: ${experiment.name}_generated_gps.parquet

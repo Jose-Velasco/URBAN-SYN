@@ -1,0 +1,67 @@
+study:
+  name: nyc_full_dot_product
+  composition: configs/experiments/connectivity
+  experiments:
+    pretrain_gine_bce: configs/experiments/pretraining/full_dot_product_gine_bce.yaml
+    pretrain_gine_bce_smoke: configs/experiments/pretraining/full_dot_product_gine_bce_smoke.yaml
+    pretrain_gine_bpr: configs/experiments/pretraining/full_dot_product_gine_bpr.yaml
+    pretrain_gine_bpr_smoke: configs/experiments/pretraining/full_dot_product_gine_bpr_smoke.yaml
+    pretrain_gatv2_bce: configs/experiments/pretraining/full_dot_product_gatv2_bce.yaml
+    pretrain_gatv2_bce_smoke: configs/experiments/pretraining/full_dot_product_gatv2_bce_smoke.yaml
+    pretrain_gatv2_bpr: configs/experiments/pretraining/full_dot_product_gatv2_bpr.yaml
+    pretrain_gatv2_bpr_smoke: configs/experiments/pretraining/full_dot_product_gatv2_bpr_smoke.yaml
+    gine_bce_frozen:
+      preset: gine_bce_frozen
+      pretrained_from: pretrain_gine_bce
+    gine_bpr_frozen:
+      preset: gine_bpr_frozen
+      pretrained_from: pretrain_gine_bpr
+    gine_bce_warmup:
+      preset: gine_bce_warmup
+      pretrained_from: pretrain_gine_bce
+    gine_bpr_warmup:
+      preset: gine_bpr_warmup
+      pretrained_from: pretrain_gine_bpr
+    gatv2_bce_frozen:
+      preset: gatv2_bce_frozen
+      pretrained_from: pretrain_gatv2_bce
+    gatv2_bpr_frozen:
+      preset: gatv2_bpr_frozen
+      pretrained_from: pretrain_gatv2_bpr
+    gatv2_bce_warmup:
+      preset: gatv2_bce_warmup
+      pretrained_from: pretrain_gatv2_bce
+    gatv2_bpr_warmup:
+      preset: gatv2_bpr_warmup
+      pretrained_from: pretrain_gatv2_bpr
+    gine_bce_frozen_smoke:
+      preset: gine_bce_frozen_smoke
+      pretrained_from: pretrain_gine_bce_smoke
+    gine_bpr_frozen_smoke:
+      preset: gine_bpr_frozen_smoke
+      pretrained_from: pretrain_gine_bpr_smoke
+    gine_bce_warmup_smoke:
+      preset: gine_bce_warmup_smoke
+      pretrained_from: pretrain_gine_bce_smoke
+    gine_bpr_warmup_smoke:
+      preset: gine_bpr_warmup_smoke
+      pretrained_from: pretrain_gine_bpr_smoke
+    gatv2_bce_frozen_smoke:
+      preset: gatv2_bce_frozen_smoke
+      pretrained_from: pretrain_gatv2_bce_smoke
+    gatv2_bpr_frozen_smoke:
+      preset: gatv2_bpr_frozen_smoke
+      pretrained_from: pretrain_gatv2_bpr_smoke
+    gatv2_bce_warmup_smoke:
+      preset: gatv2_bce_warmup_smoke
+      pretrained_from: pretrain_gatv2_bce_smoke
+    gatv2_bpr_warmup_smoke:
+      preset: gatv2_bpr_warmup_smoke
+      pretrained_from: pretrain_gatv2_bpr_smoke
+  scorer_variant: dot_product
+hpc:
+  partition: gpuqs
+  gres: gpu:a100:1
+  cpus_per_task: 8
+  memory: 64G
+  time: '12:00:00'
