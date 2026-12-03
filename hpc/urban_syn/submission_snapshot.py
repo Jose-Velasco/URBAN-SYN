@@ -48,6 +48,10 @@ def _validate_encoder_checkpoint(path: Path, graph: dict, objective: str) -> Non
     metadata = payload.get("model_metadata")
     if not isinstance(metadata, dict) or not isinstance(payload.get("encoder_state_dict"), dict):
         raise ValueError(f"Missing encoder state/metadata in {path}")
+    reduced = graph.get("dataset", {}).get("type") == "reduced_utgraph"
+    saved_reduced = metadata.get("reduced_graph_identity") is not None
+    if reduced != saved_reduced:
+        raise ValueError("Pretrained encoder graph type differs from selected graph YAML.")
     expected = graph["model"]
     saved_gnn = metadata.get("gnn", {})
     current_gnn = expected["gnn"]

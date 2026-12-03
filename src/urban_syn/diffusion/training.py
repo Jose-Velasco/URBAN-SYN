@@ -6,10 +6,11 @@ import torch
 from torch import Tensor
 from torch_geometric.data import Data
 
-from urban_syn.gnn import RoadGNNEncoder, make_conv_factory
+from urban_syn.gnn.encoder import RoadGNNEncoder
+from urban_syn.gnn.factory import make_conv_factory
 from urban_syn.graph.config import build_dataset_from_config, load_graph_config
-from urban_syn.graph.selection import select_graph_features
-from urban_syn.graph.validation import validate_graph_features
+from urban_syn.graph.cache import graph_type
+from urban_syn.graph.selection import select_model_graph
 
 from .config import JointTrainingSettings, TrainingSettings
 from .diff_module import diff_CSDI
@@ -92,33 +93,14 @@ def load_training_graph(config_path: Path) -> Data:
         Graph containing the selected GNN inputs and road IDs.
     """
     config = load_graph_config(config_path)
-    dataset = build_dataset_from_config(config)
+    dataset = build_dataset_from_config(config, prepare=graph_type(config) == "physical")
     graph = dataset[0]
 
     model_config = config["model"]
     node_features = model_config.get("node_features", ["x"])
     edge_features = model_config.get("edge_features", [])
 
-    validate_graph_features(
-        graph, # pyright: ignore[reportArgumentType]
-        node_features=node_features,
-        edge_features=edge_features,
-    )
-
-    graph = select_graph_features(
-        graph, # pyright: ignore[reportArgumentType]
-        node_features=node_features,
-        edge_features=edge_features,
-    )
-
-    # Keep only attributes needed by the joint model
-    # Avoid transferring unused graph features to GPU
-    return Data(
-        x=graph.x,
-        edge_index=graph.edge_index,
-        edge_attr=getattr(graph, "edge_attr", None),
-        edge_id=graph.edge_id,
-    )
+    return select_model_graph(graph, node_features, edge_features)
 
 
 def train_one_epoch(
@@ -215,12 +197,12 @@ def save_joint_checkpoint(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    torch.save(
-        {
-            "epoch": epoch,
-            "model_state_dict": model.state_dict(),
-            "optimizer_state_dict": optimizer.state_dict(),
-            "config": settings.model_dump(mode="json"),
-        },
-        path,
-    )
+    payload = {
+        "epoch": epoch,
+        "model_state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "config": settings.model_dump(mode="json"),
+    }
+    if model.reduced_graph_identity is not None:
+        payload["reduced_graph_identity"] = model.reduced_graph_identity
+    torch.save(payload, path)

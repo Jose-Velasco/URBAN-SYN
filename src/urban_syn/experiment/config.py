@@ -25,6 +25,8 @@ from urban_syn.diffusion.config import (
 )
 from urban_syn.gnn.config import GNNSettings
 from urban_syn.link_pretrain.config import NegativeSamplingSettings
+from urban_syn.runtime import RuntimeSettings
+from urban_syn.graph.cache import validate_graph_config
 
 
 class _Settings(BaseModel):
@@ -438,15 +440,6 @@ class GenerationSettings(_Settings):
     sampler: DDPMSamplerSettings = Field(default_factory=DDPMSamplerSettings)
 
 
-class RuntimeSettings(_Settings):
-    device: Literal["auto", "cpu", "cuda"] = "auto"
-    precision: Literal["fp32"] = "fp32"  # AMP added after supporting/tested.
-    num_workers: int = Field(default=4, ge=0)
-    prefetch_factor: int = Field(default=2, ge=1)
-    persistent_workers: bool = True
-    pin_memory: bool = True
-
-
 class ExperimentSettings(_Settings):
     """Top-level experiment YAML schema; no graph/model objects are built."""
 
@@ -544,8 +537,7 @@ def _read_model_settings(
     ignored. They may remain temporarily for the old smoke-test entry point.
     """
     graph_yaml = _read_yaml_mapping(graph_path)
-    if not isinstance(graph_yaml.get("dataset"), dict) or not isinstance(graph_yaml.get("features"), dict):
-        raise ValueError("Referenced graph YAML must contain dataset and features mappings.")
+    validate_graph_config(graph_yaml)
     model = graph_yaml.get("model")
     if not isinstance(model, dict):
         raise ValueError("Referenced graph YAML must contain a model mapping.")

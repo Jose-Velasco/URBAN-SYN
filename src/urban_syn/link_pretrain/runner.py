@@ -87,7 +87,7 @@ def _print_plan(
     network, caches = graph_paths(config)
 
     logger.info("Graph YAML: %s", settings.paths.graph_config)
-    logger.info("Network: %s", network)
+    logger.info("Primary graph source: %s", network)
     logger.info("Cache: %s", caches[0].parent)
     architecture = config.graph_settings["model"]["gnn"].get("architecture", "gatv2")
     logger.info("GNN architecture: %s", architecture)

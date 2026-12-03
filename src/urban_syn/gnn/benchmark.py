@@ -12,6 +12,7 @@ import torch
 from torch import Tensor
 from torch_geometric.nn import summary
 from urban_syn.graph.config import build_dataset_from_config, load_graph_config
+from urban_syn.graph.cache import graph_type
 from urban_syn.graph.selection import select_graph_features
 from urban_syn.graph.utils import graph_info
 from urban_syn.graph.validation import validate_graph_features
@@ -50,7 +51,7 @@ def _device(value: str) -> torch.device:
 
 def _inputs_from_config(config: dict) -> tuple[RoadGNNEncoder, Tensor, Tensor, Tensor | None]:
     """Load cached graph, select YAML feature groups, and construct the encoder."""
-    dataset = build_dataset_from_config(config)
+    dataset = build_dataset_from_config(config, prepare=graph_type(config) == "physical")
     graph = dataset[0]
 
     logger.info("\n%s", graph_info(graph))

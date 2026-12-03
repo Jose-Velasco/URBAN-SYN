@@ -76,6 +76,13 @@ class StudySettings(BaseModel):
     experiments: dict[SafeName, str | StudyExperiment]
     graph_config: str | None = None
     composition: str | None = None
+    graph_variant: Literal["reduced_utgraph"] | None = None
+
+    @model_validator(mode="after")
+    def require_variant_composition(self) -> StudySettings:
+        if self.graph_variant is not None and self.composition is None:
+            raise ValueError("A graph_variant requires study.composition.")
+        return self
 
 
 class StudyFile(BaseModel):
@@ -246,6 +253,22 @@ def _validate_preset_graph(config: dict[str, Any], tags: PresetTags, root: Path,
         raise ValueError("GINE requires selected edge features in the road graph configuration.")
 
 
+def validate_graph_variant(config: dict[str, Any], root: Path, variant: str | None) -> None:
+    """Check that a study variant selects the expected graph and trajectory inputs."""
+    if variant is None:
+        return
+    graph = read_yaml_mapping(inside_project(config["paths"]["graph_config"], root))
+    dataset = graph["dataset"]
+    if dataset.get("type") != variant:
+        raise ValueError(f"Study graph_variant {variant!r} does not match the graph YAML.")
+    if config["tracking"]["tags"].get("graph_type") != variant:
+        raise ValueError("Tracking graph_type must match the study graph_variant.")
+    if "pretraining" not in config:
+        for key in ("train_sequences", "test_sequences"):
+            if (root / dataset[key]).resolve() != (root / config["paths"][key]).resolve():
+                raise ValueError(f"Reduced UTGraph dataset.{key} must match experiment paths.{key}.")
+
+
 def _validate_preset_encoder(config: dict[str, Any], tags: PresetTags) -> None:
     encoder = RoadEncoderChoice.model_validate(config["model"]["road_encoder"])
     scorer = config["model"].get("connectivity_scorer", {})
@@ -350,6 +373,11 @@ def validate_source_graph(
         objective = (joint.get("tracking") or {}).get("tags", {}).get("pretraining_objective")
         if objective is not None and source["pretraining"]["objective"] != objective:
             raise ValueError(f"Pretraining source '{source_name}' has a mismatched BCE/BPR objective.")
+        if joint_yaml.get("dataset", {}).get("type") == "reduced_utgraph":
+            source_profile = source.get("tracking", {}).get("tags", {}).get("profile")
+            joint_profile = joint.get("tracking", {}).get("tags", {}).get("profile")
+            if source_profile != joint_profile:
+                raise ValueError(f"Pretraining source '{source_name}' has a mismatched full/smoke profile.")
         return
     if (not isinstance(source_graph, str) or settings.graph_config is None or
             inside_project(source_graph, root) != inside_project(settings.graph_config, root)):

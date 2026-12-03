@@ -4,6 +4,9 @@ from collections.abc import Sequence
 import torch
 from torch_geometric.data import Data
 
+from .metadata import copy_reduced_graph_metadata
+from .validation import validate_graph_features
+
 
 def select_node_features(
     graph: Data,
@@ -161,4 +164,28 @@ def select_graph_features(
             if name != "edge_attr":
                 delattr(selected, name)
 
+    return selected
+
+
+def select_model_graph(
+    graph: Data,
+    node_features: Sequence[str],
+    edge_features: Sequence[str] = (),
+) -> Data:
+    """Select GNN inputs and retain only attributes needed by downstream models.
+
+    The returned graph preserves road-ID ordering, the number of nodes
+    (including roads without edges), and any Reduced UTGraph metadata.
+    Both training and standalone generation use this representation.
+    """
+    validate_graph_features(graph, node_features, edge_features)
+    graph = select_graph_features(graph, node_features, edge_features)
+    selected = Data(
+        x=graph.x,
+        edge_index=graph.edge_index,
+        edge_attr=getattr(graph, "edge_attr", None),
+        edge_id=graph.edge_id,
+        num_nodes=graph.num_nodes,
+    )
+    copy_reduced_graph_metadata(graph, selected)
     return selected

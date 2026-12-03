@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +12,8 @@ from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
 
 from .config import ResolvedLinkPretrainConfig
 from urban_syn.experiment.tracking import TrackingReference
+from urban_syn.torch_io import write_torch_file as _write_torch_file
+from urban_syn.graph.metadata import reduced_graph_identity
 
 
 Scheduler = LRScheduler | ReduceLROnPlateau | None
@@ -32,7 +32,7 @@ def model_metadata(config: ResolvedLinkPretrainConfig, train_graph: Any) -> dict
     """
     options = config.settings.pretraining
     edge_attr = getattr(train_graph, "edge_attr", None)
-    return {
+    metadata = {
         "seed": config.settings.experiment.seed,
         "num_roads": int(train_graph.num_nodes),
         "message_edges": int(train_graph.edge_index.size(1)),
@@ -46,17 +46,10 @@ def model_metadata(config: ResolvedLinkPretrainConfig, train_graph: Any) -> dict
         "decoder": options.decoder.model_dump(mode="json"),
         "objective": options.objective
     }
-
-
-def _write_torch_file(path: Path, payload: dict[str, Any]) -> None:
-    """Atomically replace a checkpoint to avoid leaving a partially written file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        torch.save(payload, temporary)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    identity = reduced_graph_identity(train_graph)
+    if identity is not None:
+        metadata["reduced_graph_identity"] = identity
+    return metadata
 
 
 def save_checkpoint(

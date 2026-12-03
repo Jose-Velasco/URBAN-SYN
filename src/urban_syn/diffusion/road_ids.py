@@ -6,6 +6,8 @@ This prevents confusion between the valid FMM edge_id=0 and diffusion padding ID
 import torch
 from torch import Tensor
 
+from urban_syn.road_ids import encode_transition_keys, road_ids_to_node_indices
+
 def edge_ids_to_model_ids(
     edge_ids: Tensor,
     graph_edge_ids: Tensor,
@@ -29,33 +31,7 @@ def edge_ids_to_model_ids(
     ValueError
         If a road ID is missing or the graph contains duplicate IDs.
     """
-    if graph_edge_ids.ndim != 1 or graph_edge_ids.numel() == 0:
-        raise ValueError("graph_edge_ids must be a nonempty 1D tensor.")
-
-    # Road IDs and PyG node indices are not necessarily identical.
-    sorted_ids, node_indices = graph_edge_ids.to(edge_ids.device).long().sort()
-
-    if torch.unique_consecutive(sorted_ids).numel() != sorted_ids.numel():
-        raise ValueError("graph_edge_ids contains duplicates.")
-
-    requested = edge_ids.long().reshape(-1)
-    positions = torch.searchsorted(sorted_ids, requested)
-    # to prevent index out of range
-    safe_positions = positions.clamp(max=sorted_ids.numel() - 1)
-
-    # searchsorted returns insertion positions, not necessarily exact matches.
-    # basically handles validating road_ids are the same in both edge_ids and graph_edge_ids.
-    # Make sure greater or equal to sorted_ids.numel() mean there exists an element that both dont agree since it would be inserted at end
-    # make sure both have same road_ids in edge_ids and graph_edge_ids.
-    matched = (positions < sorted_ids.numel()) & (
-        sorted_ids[safe_positions] == requested
-    )
-
-    if not matched.all():
-        raise ValueError("Some road IDs are missing from the PyG graph.")
-
-    # Add one because diffusion model ID zero is reserved for padding, thus ids start at 1 instead of 0.
-    return (node_indices[safe_positions] + 1).reshape(edge_ids.shape)
+    return road_ids_to_node_indices(edge_ids, graph_edge_ids) + 1
 
 
 def model_ids_to_edge_ids(
@@ -87,24 +63,3 @@ def model_ids_to_edge_ids(
     ]
 
     return result
-
-def encode_transition_keys(
-    source_ids: torch.Tensor,
-    target_ids: torch.Tensor,
-    road_id_base: int,
-) -> torch.Tensor:
-    """Encode directed pairs of model road IDs as unique integer keys.
-
-    Parameters
-    ----------
-    source_ids, target_ids : Tensor
-        Source and destination model IDs with matching shapes.
-    road_id_base : int
-        Number of model road IDs, including padding.
-
-    Returns
-    -------
-    Tensor
-        Encoded transition keys with the same input shape.
-    """
-    return source_ids.long() * road_id_base + target_ids.long()

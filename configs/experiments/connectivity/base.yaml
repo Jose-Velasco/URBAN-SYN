@@ -3,6 +3,7 @@
 defaults:
 - _self_
 - preset: null
+- graph_variant: null  # Optional study-level graph selection; default keeps physical presets.
 experiment:
   seed: 101
 paths:
@@ -63,7 +64,7 @@ training:
     connectivity_bpr:
       enabled: false
   validation:
-    enabled: true
+    enabled: false
     fraction: 0.1
     split_group_columns:
     - uid

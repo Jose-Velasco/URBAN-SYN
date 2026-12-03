@@ -14,6 +14,7 @@ import pandas as pd
 from torch.utils.data import DataLoader, Dataset, Subset
 
 from urban_syn.diffusion.data import LengthBatchSampler, RoadSequenceDataset
+from urban_syn.runtime import dataloader_options
 
 from .connectivity_sampling import DiffusionBatchCollator
 
@@ -218,13 +219,9 @@ def build_epoch_loader(
         selected = StepIndexedDataset(selected)
     options = {
         "batch_sampler": sampler,
-        "num_workers": num_workers,
-        "pin_memory": pin_memory,
-        "collate_fn": collate_fn
+        "collate_fn": collate_fn,
+        **dataloader_options(num_workers, prefetch_factor, persistent_workers, pin_memory),
     }
-    if num_workers > 0:
-        options["prefetch_factor"] = prefetch_factor
-        options["persistent_workers"] = persistent_workers
     return DataLoader(selected, **options)
 
 
