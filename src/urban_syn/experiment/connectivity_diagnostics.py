@@ -132,7 +132,7 @@ class ScorerDiagnostics:
 
         Args:
             embeddings: Evaluation-mode GNN road table ``[N, D]``.
-            scorer: Frozen directional link scorer in evaluation mode.
+            scorer: Configured link scorer in evaluation mode, with any weights frozen.
 
         Returns:
             Graph BCE/BPR loss, pairwise accuracy, Hits@1, MRR, and coverage.

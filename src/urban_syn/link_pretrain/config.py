@@ -58,17 +58,34 @@ class NegativeSamplingSettings(_Settings):
 
 
 class DecoderSettings(_Settings):
-    """Architecture of the directional PyG MLP link scorer.
+    """Link scoring strategy and optional MLP architecture settings.
 
-    The final layer always produces unrestricted logits without activation,
-    normalization, or dropout. Other options apply to hidden layers.
+    The default strategy is MLP. Dot product has no architecture
+    options; only default MLP field values are allowed in serialized settings.
+    Both strategies return raw logits.
     """
 
+    type: Literal["mlp", "dot_product"] = "mlp"
     hidden_dim: int = Field(default=128, ge=1)
     num_layers: int = Field(default=2, ge=1)
     activation: str = Field(default="relu", min_length=1)
     dropout: float = Field(default=0.0, ge=0, lt=1, allow_inf_nan=False)
     normalization: Literal["layer_norm", "batch_norm"] | None = None
+
+    @model_validator(mode="after")
+    def validate_scorer_options(self) -> Self:
+        """Reject MLP-specific overrides for the parameter-free strategy."""
+        if self.type == "dot_product":
+            overrides = [
+                name for name, field in type(self).model_fields.items()
+                if name != "type" and getattr(self, name) != field.default
+            ]
+            if overrides:
+                raise ValueError(
+                    "dot_product does not accept MLP-specific settings: "
+                    + ", ".join(overrides)
+                )
+        return self
 
 
 class PretrainingSettings(_Settings):

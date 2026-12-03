@@ -110,12 +110,14 @@ class ConnectivityScorerSettings(_Settings):
 
     ``checkpoint: auto`` selects ``best.pt`` next to the configured
     pretrained ``encoder.pt``. An explicit path is also supported. The scorer
-    is not optimized during the initial connectivity-guidance experiments.
+    is not optimized during connectivity-guidance experiments. ``expected_type``
+    optionally checks the checkpoint strategy without overriding its metadata.
     """
 
     enabled: bool = False
     checkpoint: Literal["auto"] | Path = "auto"
     trainable: bool = False
+    expected_type: Literal["mlp", "dot_product"] | None = None
 
     @model_validator(mode="after")
     def reject_scorer_finetuning(self) -> Self:

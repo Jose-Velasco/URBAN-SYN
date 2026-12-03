@@ -1,4 +1,4 @@
-"""Restore the frozen directional scorer paired with a pretrained road GNN.
+"""Restore the frozen or parameter-free scorer paired with a pretrained road GNN.
 
 The study launcher supplies encoder.pt, and road-link pretraining publishes
 best.pt in the same checkpoints directory. This module loads the decoder
@@ -15,7 +15,8 @@ from torch import Tensor, nn
 from torch_geometric.data import Data
 
 from urban_syn.link_pretrain.config import DecoderSettings
-from urban_syn.link_pretrain.model import DirectionalLinkDecoder
+from urban_syn.link_pretrain.checkpoint import LINK_CHECKPOINT_VERSION
+from urban_syn.link_pretrain.scorers import LinkScorer, build_link_scorer
 
 from .config import ResolvedExperimentConfig
 from .pretrained_encoder import _mismatches
@@ -53,18 +54,19 @@ def resolve_scorer_checkpoint(config: ResolvedExperimentConfig) -> Path | None:
 
 
 def _decoder_state(checkpoint: dict[str, Any], path: Path) -> dict[str, Tensor]:
-    """Extract the directional MLP state from a complete pretraining checkpoint.
+    """Extract the scorer state from a complete pretraining checkpoint.
 
     Args:
         checkpoint (dict[str, Any]): Loaded full pretraining checkpoint.
         path (Path): Checkpoint path used in validation errors.
 
     Returns:
-        dict[str, Tensor]: MLP parameter names and saved values, excluding the
+        dict[str, Tensor]: Scorer parameter and buffer names and saved values, excluding the
             ``decoder.`` prefix used by the pretraining model.
 
     Raises:
-        ValueError: If the checkpoint lacks a decoder state.
+        ValueError: If the checkpoint lacks a model state. Empty scorer state is
+            valid for a parameter-free strategy.
     """
     full_state = checkpoint.get("model_state_dict")
     if not isinstance(full_state, dict):
@@ -76,8 +78,6 @@ def _decoder_state(checkpoint: dict[str, Any], path: Path) -> dict[str, Tensor]:
         for key, value in full_state.items()
         if isinstance(key, str) and key.startswith(prefix)
     }
-    if not decoder_state:
-        raise ValueError(f"No directional scorer weights in checkpoint: {path}")
     return decoder_state
 
 
@@ -128,8 +128,8 @@ def load_pretrained_scorer(
     model: nn.Module,
     graph: Data,
     config: ResolvedExperimentConfig
-) -> DirectionalLinkDecoder:
-    """Load a pretrained directional scorer and freeze its parameters.
+) -> LinkScorer:
+    """Reconstruct the selected scoring strategy and freeze any parameters.
 
     Args:
         model (nn.Module): Joint model holding the selected road encoder.
@@ -137,7 +137,7 @@ def load_pretrained_scorer(
         config (ResolvedExperimentConfig): Resolved scorer and encoder settings.
 
     Returns:
-        DirectionalLinkDecoder: Scorer in evaluation mode with frozen weights.
+        LinkScorer: Scorer in evaluation mode with any weights frozen.
             Gradients may still propagate through its input embeddings.
 
     Raises:
@@ -154,7 +154,7 @@ def load_pretrained_scorer(
         )
 
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if not isinstance(checkpoint, dict) or checkpoint.get("format_version") != 1:
+    if not isinstance(checkpoint, dict) or checkpoint.get("format_version") != LINK_CHECKPOINT_VERSION:
         raise ValueError(f"Unsupported road-link checkpoint format: {path}")
 
     metadata = checkpoint.get("model_metadata")
@@ -178,11 +178,17 @@ def load_pretrained_scorer(
                 f"Checkpoint {path} uses {metadata['objective']!r}."
             )
     decoder_options = metadata.get("decoder")
-    if not isinstance(decoder_options, dict):
-        raise ValueError(f"Missing directional decoder settings in: {path}")
+    if not isinstance(decoder_options, dict) or "type" not in decoder_options:
+        raise ValueError(f"Missing explicit scorer type or decoder settings in: {path}")
 
     decoder_settings = DecoderSettings.model_validate(decoder_options)
-    decoder = DirectionalLinkDecoder(
+    expected_type = getattr(config.settings.model.connectivity_scorer, "expected_type", None)
+    if expected_type is not None and decoder_settings.type != expected_type:
+        raise ValueError(
+            f"Pretrained scorer type {decoder_settings.type!r} differs from "
+            f"expected type {expected_type!r}: {path}"
+        )
+    decoder = build_link_scorer(
         embedding_dim=config.joint_settings.gnn.output_dim,
         settings=decoder_settings
     )
@@ -206,6 +212,7 @@ def load_pretrained_scorer(
 
     decoder.load_state_dict(saved, strict=True)
     decoder.pretrained_objective = metadata["objective"]
+    decoder.pretrained_decoder_settings = decoder_settings.model_dump(mode="json")
     decoder.requires_grad_(False)
     decoder.eval()
     return decoder

@@ -16,6 +16,8 @@ from urban_syn.torch_io import write_torch_file as _write_torch_file
 from urban_syn.graph.metadata import reduced_graph_identity
 
 
+LINK_CHECKPOINT_VERSION = 2
+
 Scheduler = LRScheduler | ReduceLROnPlateau | None
 
 
@@ -69,7 +71,7 @@ def save_checkpoint(
 
     Args:
         path: Destination ``.pt`` file, replaced atomically.
-        model: Combined road encoder and directional link decoder.
+        model: Combined road encoder and configured link scorer.
         optimizer: Optimizer with its momentum/weight decay state.
         scheduler: Epoch-level scheduler or ``None``.
         epoch: Last completed one-based epoch.
@@ -82,7 +84,7 @@ def save_checkpoint(
             MLflow history from the checkpoint itself.
     """
     payload = {
-        "format_version": 1,
+        "format_version": LINK_CHECKPOINT_VERSION,
         "epoch": epoch,
         "global_step": global_step,
         "best_loss": best_loss,
@@ -125,7 +127,7 @@ def load_checkpoint(
         OSError: If the checkpoint file is inaccessible.
     """
     checkpoint = torch.load(path, map_location=device, weights_only=True)
-    if checkpoint.get("format_version") != 1:
+    if not isinstance(checkpoint, dict) or checkpoint.get("format_version") != LINK_CHECKPOINT_VERSION:
         raise ValueError("Unsupported road-link checkpoint format.")
     if checkpoint.get("model_metadata") != metadata:
         raise ValueError("Checkpoint model, graph, or sampling settings do not match this run.")

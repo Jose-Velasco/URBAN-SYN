@@ -36,7 +36,9 @@ def _git_revision(root: Path) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _validate_encoder_checkpoint(path: Path, graph: dict, objective: str) -> None:
+def _validate_encoder_checkpoint(
+    path: Path, graph: dict, objective: str, expected_type: str | None = None
+) -> None:
     """Check trusted checkpoint metadata before allocating a GPU job."""
     try:
         import torch
@@ -65,6 +67,10 @@ def _validate_encoder_checkpoint(path: Path, graph: dict, objective: str) -> Non
         raise ValueError("Pretrained encoder feature groups differ from selected graph YAML.")
     if metadata.get("objective") != objective:
         raise ValueError("Pretrained scorer objective differs from selected BCE/BPR experiment.")
+    if expected_type is not None:
+        decoder = metadata.get("decoder")
+        if not isinstance(decoder, dict) or decoder.get("type") != expected_type:
+            raise ValueError("Pretrained scorer type differs from the selected experiment.")
 
 
 def _write_yaml(path: Path, values: dict) -> None:
@@ -115,7 +121,11 @@ def save_submission_snapshot(
             objective = raw.get("tracking", {}).get("tags", {}).get("pretraining_objective")
             if objective not in ("bce", "bpr"):
                 raise ValueError("A pretrained source must select BCE or BPR.")
-            _validate_encoder_checkpoint(checkpoint, graph, objective)
+            expected_type = raw.get("model", {}).get("connectivity_scorer", {}).get("expected_type")
+            if expected_type is None:
+                _validate_encoder_checkpoint(checkpoint, graph, objective)
+            else:
+                _validate_encoder_checkpoint(checkpoint, graph, objective, expected_type)
         _write_yaml(folder / "graph.yaml", graph)
         prepared = {**raw, "paths": {**raw["paths"], "graph_config": f"{relative}/graph.yaml"}}
         _write_yaml(folder / "experiment.yaml", prepared)

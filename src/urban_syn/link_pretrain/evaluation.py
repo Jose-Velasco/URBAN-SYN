@@ -164,7 +164,7 @@ def evaluate_link_scores(
 
     Args:
         embeddings: Current road embeddings ``[num_roads, embedding_dim]``.
-        scorer: Directional MLP or model exposing ``score_batch``.
+        scorer: Configured link scorer or model exposing ``score_batch``.
         samples: Fixed source-aligned positive and negative PyG road indices.
         objective: Graph-supervised ``bce`` or ``bpr`` evaluation objective.
         chunk_size: Maximum positive examples scored per forward call.

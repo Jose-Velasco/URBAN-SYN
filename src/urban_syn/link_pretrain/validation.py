@@ -1,4 +1,4 @@
-"""Input checks shared by directional link scoring and link losses."""
+"""Input checks shared by link scorers and link losses."""
 
 from __future__ import annotations
 
@@ -36,6 +36,25 @@ def validate_decoder_inputs(
 
     if sources.device != embeddings.device or destinations.device != embeddings.device:
         raise ValueError("Road embeddings and indices must be on the same device.")
+
+
+def validate_embedding_pairs(
+    sources: Tensor,
+    destinations: Tensor,
+    embedding_dim: int
+) -> None:
+    """Validate continuous pairs shaped [..., embedding_dim]."""
+    if sources.shape != destinations.shape or sources.ndim < 1:
+        raise ValueError("Source and destination embeddings must have matching shapes.")
+    if sources.size(-1) != embedding_dim:
+        raise ValueError(
+            f"Embedding pairs must have width {embedding_dim}, "
+            f"received {sources.size(-1)}."
+        )
+    if not sources.is_floating_point() or not destinations.is_floating_point():
+        raise ValueError("Embedding pairs must contain floating-point values.")
+    if sources.dtype != destinations.dtype or sources.device != destinations.device:
+        raise ValueError("Embedding pairs must have matching dtype and device.")
 
 
 def validate_link_logits(positive_logits: Tensor, negative_logits: Tensor) -> None:

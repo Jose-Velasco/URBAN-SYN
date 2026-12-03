@@ -26,7 +26,7 @@ from .config import ResolvedExperimentConfig
 from .factories import Scheduler
 
 
-CHECKPOINT_VERSION = 2
+CHECKPOINT_VERSION = 3
 
 
 def experiment_fingerprint(config: ResolvedExperimentConfig, graph: Data) -> str:
@@ -46,12 +46,6 @@ def experiment_fingerprint(config: ResolvedExperimentConfig, graph: Data) -> str
     """
     settings = config.settings
     training_options = settings.training.model_dump(mode="json")
-    # Disabled new objectives must not change fingerprints of existing runs.
-    # Their settings do not affect the model, optimizer, or monitored loss.
-    losses = training_options["losses"]
-    for name in ("connectivity_bce", "connectivity_bpr"):
-        if not losses[name]["enabled"]:
-            losses.pop(name)
     # resume_from changes from null to a file path when restarting a run.
     # It is execution metadata, not a different training experiment.
     training_options["checkpoint"].pop("resume_from", None)
@@ -64,20 +58,8 @@ def experiment_fingerprint(config: ResolvedExperimentConfig, graph: Data) -> str
         "train_sequences": str(settings.paths.train_sequences),
         "trip_id_map": str(settings.paths.trip_id_map)
     }
-    # Preserve fingerprints of older from-scratch runs (their configs did not
-    # include initialization/trainability). New modes must not resume into
-    # an experiment with different GNN initialization or freezing choices.
-    encoder_settings = settings.model.road_encoder
-    if encoder_settings.initialization != "random" or not encoder_settings.trainable:
-        encoder_options = encoder_settings.model_dump(mode="json")
-        if not encoder_settings.gradient_warmup.enabled:
-            # Preserve fingerprints of existing pretrained runs when disabled.
-            encoder_options.pop("gradient_warmup", None)
-        relevant["road_encoder"] = encoder_options
-    if settings.model.connectivity_scorer.enabled:
-        relevant["connectivity_scorer"] = settings.model.connectivity_scorer.model_dump(
-            mode="json"
-        )
+    relevant["road_encoder"] = settings.model.road_encoder.model_dump(mode="json")
+    relevant["connectivity_scorer"] = settings.model.connectivity_scorer.model_dump(mode="json")
 
     identity = reduced_graph_identity(graph)
     if identity is not None:
@@ -156,6 +138,18 @@ def restore_rng_state(state: dict[str, Any]) -> None:
         torch.cuda.set_rng_state_all(state["torch_cuda"])
 
 
+def scorer_metadata(model: nn.Module) -> dict[str, Any] | None:
+    """Describe the loaded scorer even when it has no parameters or buffers."""
+    scorer = getattr(model, "connectivity_scorer", None)
+    if scorer is None:
+        return None
+    settings = getattr(scorer, "pretrained_decoder_settings", None)
+    objective = getattr(scorer, "pretrained_objective", None)
+    if not isinstance(settings, dict) or "type" not in settings or objective not in ("bce", "bpr"):
+        raise ValueError("Joint connectivity scorer requires explicit pretrained settings and objective.")
+    return {"decoder": settings, "objective": objective}
+
+
 def save_training_checkpoint(
     path: str | Path,
     config: ResolvedExperimentConfig,
@@ -217,6 +211,7 @@ def save_training_checkpoint(
         "best_epoch": best_epoch,
         "experiment_fingerprint": fingerprint,
         "model_state_dict": model.state_dict(),
+        "scorer_metadata": scorer_metadata(model),
         "optimizer_state_dict": optimizer.state_dict(),
         "scheduler_state_dict": scheduler.state_dict() if scheduler is not None else None,
         "rng_state": capture_rng_state(),
@@ -271,20 +266,10 @@ def load_training_checkpoint(
     # weights_only=True also allows generation to load this .pt safely.
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     version = checkpoint.get("checkpoint_version")
-    if version not in (1, CHECKPOINT_VERSION):
+    if version != CHECKPOINT_VERSION:
         raise ValueError("Unsupported or incomplete training checkpoint version.")
-
-    if version == 1:
-        # Preserve compatibility with earlier checkpoint tracking metadata.
-        # Only the saved metadata format differs; model training state
-        # is unchanged. New checkpoints write provider-neutral references.
-        old_run_id = checkpoint.pop("mlflow_run_id", None)
-        old_uri = checkpoint.pop("tracking_uri", None)
-        checkpoint["tracking_reference"] = {
-            "provider": "mlflow" if old_run_id is not None else "none",
-            "run_id": old_run_id,
-            "uri": old_uri
-        }
+    if "scorer_metadata" not in checkpoint or checkpoint["scorer_metadata"] != scorer_metadata(model):
+        raise ValueError("Checkpoint connectivity scorer settings or objective differ from this run.")
     if checkpoint.get("experiment_fingerprint") != fingerprint:
         raise ValueError("Checkpoint settings or graph road ordering differ from this run.")
     if tuple(checkpoint["train_fmm_ids"]) != train_fmm_ids:

@@ -33,7 +33,7 @@ from .config import LossSettings, OptimizerSettings, ResolvedExperimentConfig, S
 
 if TYPE_CHECKING:
     from torch_geometric.data import Data
-    from urban_syn.link_pretrain.model import DirectionalLinkDecoder
+    from urban_syn.link_pretrain.scorers import LinkScorer
 
 
 Scheduler = LRScheduler | ReduceLROnPlateau | None
@@ -200,7 +200,7 @@ def build_training_components(
 
 def build_loss_composer(
     settings: LossSettings,
-    scorer: DirectionalLinkDecoder | None = None
+    scorer: LinkScorer | None = None
 ) -> LossComposer:
     """Construct the enabled training objectives from validated settings.
 
@@ -208,8 +208,8 @@ def build_loss_composer(
     ----------
     settings : LossSettings
         Selection, weight, and frequency of each available loss.
-    scorer : DirectionalLinkDecoder | None, default=None
-        Injected frozen MLP, required when connectivity guidance is enabled.
+    scorer : LinkScorer | None, default=None
+        Injected scorer with any weights frozen; required for connectivity guidance.
 
     Returns
     -------

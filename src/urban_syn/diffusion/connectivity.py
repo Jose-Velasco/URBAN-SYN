@@ -15,17 +15,17 @@ from .connectivity_validation import (
 from .losses import LossContext
 
 if TYPE_CHECKING:
-    from urban_syn.link_pretrain.model import DirectionalLinkDecoder
+    from urban_syn.link_pretrain.scorers import LinkScorer
 
 
 class ConnectivityBCE:
     """Encourage predicted consecutive road vectors to score as connected."""
 
-    def __init__(self, scorer: DirectionalLinkDecoder) -> None:
+    def __init__(self, scorer: LinkScorer) -> None:
         """Use a pretrained frozen scorer with differentiable input scores.
 
         Args:
-            scorer: Frozen directional MLP with ``score_pairs`` support.
+            scorer: Configured scorer with frozen weights, if any.
         """
         self.scorer = scorer
 
@@ -58,11 +58,11 @@ class ConnectivityBPR:
     by the graph-aware sampler from the ground-truth source road.
     """
 
-    def __init__(self, scorer: DirectionalLinkDecoder) -> None:
+    def __init__(self, scorer: LinkScorer) -> None:
         """Configure pretrained connectivity ranking guidance.
 
         Args:
-            scorer: Frozen BPR-pretrained directional connectivity scorer.
+            scorer: Configured BPR scorer with frozen weights, if any.
         """
         self.scorer = scorer
 

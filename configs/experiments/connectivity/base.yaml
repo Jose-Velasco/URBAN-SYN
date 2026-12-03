@@ -4,6 +4,7 @@ defaults:
 - _self_
 - preset: null
 - graph_variant: null  # Optional study-level graph selection; default keeps physical presets.
+- scorer_variant: null  # Optional study-level scorer selection.
 experiment:
   seed: 101
 paths:

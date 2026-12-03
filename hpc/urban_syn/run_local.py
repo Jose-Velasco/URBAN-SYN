@@ -170,7 +170,11 @@ def _execute(
         from submission_snapshot import _validate_encoder_checkpoint
         tags = selected.composed_config["tracking"]["tags"]
         graph = _read_yaml(_project_path(root, selected.composed_config["paths"]["graph_config"]))
-        _validate_encoder_checkpoint(checkpoint, graph, tags["pretraining_objective"])
+        expected_type = selected.composed_config["model"].get("connectivity_scorer", {}).get("expected_type")
+        if expected_type is None:
+            _validate_encoder_checkpoint(checkpoint, graph, tags["pretraining_objective"])
+        else:
+            _validate_encoder_checkpoint(checkpoint, graph, tags["pretraining_objective"], expected_type)
 
     folder = (_project_path(root, output_dir) if output_dir else
               root / "outputs/experiments/local" / f"{experiment}-{uuid.uuid4().hex[:12]}")

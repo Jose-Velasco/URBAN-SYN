@@ -77,11 +77,14 @@ class StudySettings(BaseModel):
     graph_config: str | None = None
     composition: str | None = None
     graph_variant: Literal["reduced_utgraph"] | None = None
+    scorer_variant: Literal["dot_product"] | None = None
 
     @model_validator(mode="after")
     def require_variant_composition(self) -> StudySettings:
         if self.graph_variant is not None and self.composition is None:
             raise ValueError("A graph_variant requires study.composition.")
+        if self.scorer_variant is not None and self.graph_variant != "reduced_utgraph":
+            raise ValueError("The scorer variant requires the Reduced UTGraph study.")
         return self
 
 
@@ -269,6 +272,22 @@ def validate_graph_variant(config: dict[str, Any], root: Path, variant: str | No
                 raise ValueError(f"Reduced UTGraph dataset.{key} must match experiment paths.{key}.")
 
 
+def validate_scorer_variant(config: dict[str, Any], variant: str | None) -> None:
+    """Keep the scorer selection, tracking identity and pipeline configuration aligned."""
+    if variant is None:
+        return
+    tags = config.get("tracking", {}).get("tags", {})
+    if "pretraining" in config:
+        selected = config["pretraining"].get("decoder", {}).get("type", "mlp")
+    else:
+        scorer = config["model"].get("connectivity_scorer", {})
+        if not scorer.get("enabled"):
+            raise ValueError("A scorer variant requires connectivity guidance.")
+        selected = scorer.get("expected_type")
+    if selected != variant or tags.get("scorer_type") != variant:
+        raise ValueError("Scorer variant differs from the selected scorer type or tracking tags.")
+
+
 def _validate_preset_encoder(config: dict[str, Any], tags: PresetTags) -> None:
     encoder = RoadEncoderChoice.model_validate(config["model"]["road_encoder"])
     scorer = config["model"].get("connectivity_scorer", {})
@@ -291,7 +310,12 @@ def _validate_preset_encoder(config: dict[str, Any], tags: PresetTags) -> None:
             raise ValueError("GNN initialization does not match the selected strategy.")
         if encoder.trainable != warmup or encoder.warmup_enabled != warmup:
             raise ValueError("GNN trainability and gradient warmup must match the selected strategy.")
-        if scorer != {"enabled": True, "checkpoint": "auto", "trainable": False}:
+        expected = {"enabled": True, "checkpoint": "auto", "trainable": False}
+        if "expected_type" in scorer:
+            if scorer["expected_type"] not in ("mlp", "dot_product"):
+                raise ValueError("Unsupported expected scorer type.")
+            expected["expected_type"] = scorer["expected_type"]
+        if scorer != expected:
             raise ValueError("Connectivity regularization requires the matching frozen pretrained scorer.")
     if encoder.checkpoint is not None:
         raise ValueError("The encoder checkpoint must be supplied by the submission resolver.")
@@ -373,6 +397,10 @@ def validate_source_graph(
         objective = (joint.get("tracking") or {}).get("tags", {}).get("pretraining_objective")
         if objective is not None and source["pretraining"]["objective"] != objective:
             raise ValueError(f"Pretraining source '{source_name}' has a mismatched BCE/BPR objective.")
+        expected_type = joint.get("model", {}).get("connectivity_scorer", {}).get("expected_type")
+        source_type = source["pretraining"].get("decoder", {}).get("type", "mlp")
+        if source_type != (expected_type or "mlp"):
+            raise ValueError(f"Pretraining source '{source_name}' has a mismatched scorer type.")
         if joint_yaml.get("dataset", {}).get("type") == "reduced_utgraph":
             source_profile = source.get("tracking", {}).get("tags", {}).get("profile")
             joint_profile = joint.get("tracking", {}).get("tags", {}).get("profile")
