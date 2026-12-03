@@ -32,6 +32,7 @@ from torch import Tensor, nn
 from torch_geometric.data import Data
 
 from urban_syn.experiment.factories import build_sampler
+from urban_syn.graph.metadata import reduced_graph_mismatches
 from .config import JointTrainingSettings, load_joint_training_config
 from .reconstruction import load_road_geometries, reconstruct_gps_trajectory
 from .road_ids import encode_transition_keys, model_ids_to_edge_ids
@@ -277,6 +278,9 @@ def load_generation_model(
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     model_state = _checkpoint_model_state(checkpoint)
     _check_graph_ids(model_state, graph)
+    issues = reduced_graph_mismatches(checkpoint.get("reduced_graph_identity"), graph)
+    if issues:
+        raise ValueError("Generation checkpoint graph inputs differ:\n  - " + "\n  - ".join(issues))
 
     model = build_joint_model(graph, settings).to(device)
     # The pretrained connectivity scorer is used only during training. Joint

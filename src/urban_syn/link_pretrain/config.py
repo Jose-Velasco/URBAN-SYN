@@ -14,6 +14,9 @@ from typing import Any, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from urban_syn.runtime import RuntimeSettings
+from urban_syn.graph.cache import validate_graph_config
+
 
 class _Settings(BaseModel):
     """Reject unsupported configuration while keeping settings immutable."""
@@ -158,15 +161,6 @@ class TrackingSettings(_Settings):
     logging: DiagnosticLoggingSettings = Field(default_factory=DiagnosticLoggingSettings)
 
 
-class RuntimeSettings(_Settings):
-    device: Literal["auto", "cpu", "cuda"] = "auto"
-    precision: Literal["fp32"] = "fp32"
-    num_workers: int = Field(default=4, ge=0)
-    prefetch_factor: int = Field(default=2, ge=1)
-    persistent_workers: bool = True
-    pin_memory: bool = True
-
-
 class LinkPretrainSettings(_Settings):
     """Standalone profile, deliberately excluding diffusion and trajectory data."""
 
@@ -208,17 +202,8 @@ def _absolute(path: Path, root: Path) -> Path:
 
 def _validate_graph_yaml(graph: dict[str, Any], path: Path) -> None:
     """Check the graph YAML contract without constructing a PyG graph."""
-    dataset = graph.get("dataset")
+    validate_graph_config(graph)
     model = graph.get("model")
-    if not isinstance(dataset, dict) or not isinstance(graph.get("features"), dict):
-        raise ValueError(f"Graph YAML requires dataset and features mappings: {path}")
-    required_paths = ("root", "network_path")
-    has_paths = all(
-        isinstance(dataset.get(key), str) and dataset[key].strip()
-        for key in required_paths
-    )
-    if not has_paths:
-        raise ValueError(f"Graph YAML requires dataset.root and dataset.network_path: {path}")
     if not isinstance(model, dict) or not isinstance(model.get("gnn"), dict):
         raise ValueError(f"Graph YAML requires model.gnn: {path}")
     for name in ("node_features", "edge_features"):

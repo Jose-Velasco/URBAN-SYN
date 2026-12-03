@@ -1,0 +1,16 @@
+# @package _global_
+# Applied after the selected preset. Reuse all encoder, loss and smoke groups.
+paths:
+  graph_config: configs/experiments/graph/nyc_reduced_utgraph_${tracking.tags.gnn_architecture}.yaml
+experiment:
+  name: nyc_reduced_utgraph_${tracking.tags.gnn_architecture}_${tracking.tags.strategy}_${oc.select:tracking.tags.profile,full}
+tracking:
+  experiment_name: urban_syn_nyc_reduced_utgraph_connectivity_comparison
+  run_name: ${experiment.name}
+  tags:
+    graph_type: reduced_utgraph
+    node_features: node2vec
+    vocabulary_scope: train_test
+    transition_scope: train_only
+generation:
+  output_name: ${experiment.name}_generated_gps.parquet

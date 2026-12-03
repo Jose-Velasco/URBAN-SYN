@@ -14,6 +14,7 @@ from torch import nn
 from torch_geometric.data import Data
 
 from urban_syn.gnn.config import parse_gnn_config
+from urban_syn.graph.metadata import reduced_graph_mismatches
 
 from .config import ResolvedExperimentConfig, _read_yaml_mapping
 
@@ -40,13 +41,12 @@ def _mismatches(
     graph: Data,
     config: ResolvedExperimentConfig
 ) -> list[str]:
-    """Explain incompatible encoder input settings without checking road count.
+    """Explain incompatible input features, GNN settings and reduced graph identity.
 
-    The number and identity of roads may vary across compatible datasets.
-    The encoder parameter shapes depend on input widths and GNN settings,
-    while the feature-group order must retain the same meaning.
+    Physical graphs may vary in road count and ordering. Reduced UTGraph
+    checkpoints must use the exact same weighted graph and Node2Vec features.
     """
-    issues = []
+    issues = reduced_graph_mismatches(metadata.get("reduced_graph_identity"), graph)
     selected = _selected_graph_settings(config)
     feature_selections = (
         ("selected_node_features", "node_features", ["x"]),
@@ -105,8 +105,8 @@ def load_pretrained_encoder(
 
     Notes:
         Pretraining and diffusion may use different message-passing edges.
-        No equality check is imposed on the number/order of roads across files:
-        only encoder weights are transferred, not a road-specific embedding table.
+        Physical graphs can differ in road order and count. Reduced UTGraph
+        requires the same original graph and frozen Node2Vec embeddings.
     """
     source = config.settings.model.road_encoder.checkpoint
     if source is None:
@@ -139,7 +139,7 @@ def load_pretrained_encoder(
         raise ValueError(
             f"Pretrained GNN is incompatible with the selected graph/model:\n  - {reasons}\n"
             "Use a checkpoint with matching ordered feature groups, input widths "
-            "and GNN architecture. The number of roads does not need to match."
+            "and GNN architecture. Reduced UTGraph also requires matching graph and Node2Vec identities."
         )
 
     # Compare shapes before load_state_dict to give useful errors instead of

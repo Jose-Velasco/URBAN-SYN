@@ -10,6 +10,7 @@ import torch
 from torch_geometric.data import Data
 
 from .config import build_dataset_from_config, load_graph_config
+from .cache import graph_type
 from .selection import select_node_features
 from .utils import graph_info
 from .validation import validate_graph_features
@@ -28,6 +29,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build a canonical PyG road graph.")
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--force-reload", action="store_true")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     return parser.parse_args()
 
 
@@ -83,18 +85,31 @@ def main() -> None:
     )
 
     config = load_graph_config(args.config)
-    dataset = build_dataset_from_config(config, force_reload=args.force_reload)
-    
+    reduced = graph_type(config) == "reduced_utgraph"
+    if reduced:
+        from urban_syn.runtime import RuntimeSettings
+        runtime = RuntimeSettings(device=args.device)
+        dataset = build_dataset_from_config(config, args.force_reload, runtime)
+    else:
+        dataset = build_dataset_from_config(config, force_reload=args.force_reload)
+
     graph = dataset[0]
-    validate_graph(graph)
+    if reduced:
+        from urban_syn.node2vec.validation import validate_road_graph
+        validate_road_graph(graph)
+    else:
+        validate_graph(graph)
     
     logger.info("=== GRAPH SUMMARY ===")
     logger.info("Road nodes: %s", f"{graph.num_nodes:,}")
     logger.info("Directed transitions: %s", f"{graph.num_edges:,}")
     logger.info("Base features: %s", tuple(graph.x.shape))
-    logger.info("GPS positions: %s (lon, lat)", tuple(graph.pos.shape))
-    logger.info("Feature names: %s", dataset.preprocessor.get_feature_names_out().tolist())
-    logger.info("Has isolated nodes: %s", graph.has_isolated_nodes())
+    if reduced:
+        logger.info("Roads without different-road training transitions: %d", int(graph.isolated_node_mask.sum()))
+    else:
+        logger.info("GPS positions: %s (lon, lat)", tuple(graph.pos.shape))
+        logger.info("Feature names: %s", dataset.preprocessor.get_feature_names_out().tolist())
+        logger.info("Has isolated nodes: %s", graph.has_isolated_nodes())
 
     model = config.get("model", {})
     validate_graph_features(

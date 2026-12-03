@@ -13,6 +13,8 @@ import torch
 from torch import Tensor
 from torch.utils.data import DataLoader, Dataset, get_worker_info
 
+from urban_syn.runtime import dataloader_options
+
 from .config import LinkPretrainSettings, NegativeSamplingSettings
 from .data import LinkBatch, SamplingStats
 from .graph import FullPositiveIndex
@@ -224,22 +226,20 @@ def make_training_dataloader(
     # Keep it local so construction never modifies torch's global RNG.
     shuffle_generator = torch.Generator(device="cpu")
     shuffle_generator.manual_seed(settings.experiment.seed)
-    workers = settings.runtime.num_workers
-
-    # PyTorch rejects prefetch/persistent options when num_workers=0.
-    # Disabling them here keeps single-process debugging straightforward.
+    runtime = settings.runtime
     loader_options = {
         "dataset": dataset,
         "batch_size": settings.training.batch_size,
         "shuffle": True,
         "drop_last": False,
         "collate_fn": collator,
-        "num_workers": workers,
-        "pin_memory": settings.runtime.pin_memory,
-        "generator": shuffle_generator
+        "generator": shuffle_generator,
+        **dataloader_options(
+            runtime.num_workers,
+            runtime.prefetch_factor,
+            runtime.persistent_workers,
+            runtime.pin_memory,
+        ),
     }
-    if workers > 0:
-        loader_options["prefetch_factor"] = settings.runtime.prefetch_factor
-        loader_options["persistent_workers"] = settings.runtime.persistent_workers
 
     return DataLoader(**loader_options)

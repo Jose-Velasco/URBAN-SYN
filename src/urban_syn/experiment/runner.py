@@ -75,7 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             """
             from .graph_preparation import prepare_experiment_graph
 
-            prepare_experiment_graph(experiment)
+            prepare_experiment_graph(experiment, allow_node2vec_training=args.target != "generate")
 
         def train_handler(experiment: ResolvedExperimentConfig) -> None:
             """Train and retain the run directory for the generation stage.

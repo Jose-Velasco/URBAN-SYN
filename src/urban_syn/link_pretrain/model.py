@@ -150,8 +150,9 @@ class RoadLinkPredictionModel(nn.Module):
         Returns:
             Embeddings for all roads, shape ``[N, embedding_dim]``.
         """
-        edge_features = getattr(train_graph, "edge_attr", None)
-        return self.encoder(train_graph.x, train_graph.edge_index, edge_features)
+        from urban_syn.gnn.encoding import encode_road_graph
+
+        return encode_road_graph(self.encoder, train_graph)
 
     def score_batch(
         self,

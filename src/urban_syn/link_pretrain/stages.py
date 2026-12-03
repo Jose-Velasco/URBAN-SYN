@@ -15,7 +15,7 @@ def _stage_map(config: ResolvedLinkPretrainConfig) -> dict[str, Stage]:
     return {
         "prepare-graph": Stage(
             name="prepare-graph",
-            description="Reuse or build the cached road graph and feature preprocessor.",
+            description="Reuse or prepare the cached road graph and base features.",
             required_files=(graph_yaml,)
         ),
         "validate": Stage(

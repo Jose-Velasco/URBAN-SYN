@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import random
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +18,9 @@ import torch
 from torch import nn
 from torch_geometric.data import Data
 from torch.optim import Optimizer
+
+from urban_syn.torch_io import write_torch_file
+from urban_syn.graph.metadata import reduced_graph_identity
 
 from .config import ResolvedExperimentConfig
 from .factories import Scheduler
@@ -77,6 +78,10 @@ def experiment_fingerprint(config: ResolvedExperimentConfig, graph: Data) -> str
         relevant["connectivity_scorer"] = settings.model.connectivity_scorer.model_dump(
             mode="json"
         )
+
+    identity = reduced_graph_identity(graph)
+    if identity is not None:
+        relevant["reduced_graph_identity"] = identity
 
     # Resuming under another output directory is fine; the model and data
     # selection must still match. Other runtime/tracking values may change.
@@ -221,12 +226,10 @@ def save_training_checkpoint(
         "config": config.joint_settings.model_dump(mode="json"),
         "experiment_config": config.settings.model_dump(mode="json")
     }
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        torch.save(payload, temporary)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    identity = getattr(model, "reduced_graph_identity", None)
+    if identity is not None:
+        payload["reduced_graph_identity"] = identity
+    write_torch_file(path, payload)
 
 
 def load_training_checkpoint(

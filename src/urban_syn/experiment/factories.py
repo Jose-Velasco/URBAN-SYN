@@ -8,7 +8,6 @@ PyTorch Geometric only when a graph/model is actually requested.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import torch
@@ -27,6 +26,8 @@ from urban_syn.diffusion.losses import (
 
 from urban_syn.diffusion.sampling.base import Sampler
 from urban_syn.diffusion.sampling.ddpm import DDPMSampler
+
+from urban_syn.runtime import resolve_device
 
 from .config import LossSettings, OptimizerSettings, ResolvedExperimentConfig, SchedulerSettings
 
@@ -49,19 +50,6 @@ class TrainingComponents:
     device: torch.device
 
 
-def resolve_device(selection: str) -> torch.device:
-    """Resolve the configured device and fail if requested CUDA is missing."""
-    if selection == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if selection == "cuda":
-        if not torch.cuda.is_available():
-            raise RuntimeError("runtime.device=cuda requires an available CUDA GPU.")
-        return torch.device("cuda")
-    if selection == "cpu":
-        return torch.device("cpu")
-    raise ValueError(f"Unsupported runtime device: {selection!r}")
-
-
 def load_experiment_graph(config: ResolvedExperimentConfig, device: torch.device) -> Data:
     """Load the existing processed graph and select the configured features.
 
@@ -69,46 +57,19 @@ def load_experiment_graph(config: ResolvedExperimentConfig, device: torch.device
     configuration and feature-selection helpers as the existing training code,
     while correctly resolving paths when the caller is outside project_root.
     """
-    from torch_geometric.data import Data
-
     from urban_syn.graph.config import build_dataset_from_config
-    from urban_syn.graph.selection import select_graph_features
-    from urban_syn.graph.validation import validate_graph_features
+    from urban_syn.graph.selection import select_model_graph
 
     from .graph_preparation import resolve_graph_settings
 
     graph_config = resolve_graph_settings(config)
-    processed_dir = Path(graph_config["dataset"]["root"]) / "processed"
-    for filename in ("road_graph.pt", "preprocessor.joblib"):
-        artifact = processed_dir / filename
-        if not artifact.is_file():
-            raise FileNotFoundError(
-                f"Processed graph artifact not found: {artifact}. "
-                "Prepare the road graph before starting training."
-            )
-
-    dataset = build_dataset_from_config(graph_config)
+    dataset = build_dataset_from_config(graph_config, prepare=False)
     graph = dataset[0]
 
     model_config = graph_config["model"]
     node_features = model_config.get("node_features", ["x"])
     edge_features = model_config.get("edge_features", [])
-    validate_graph_features(graph, node_features=node_features, edge_features=edge_features)
-    graph = select_graph_features(
-        graph,
-        node_features=node_features,
-        edge_features=edge_features
-    )
-
-    # Keep just the tensors used by the joint model to avoid GPU copies of
-    # unused graph metadata and raw feature attributes.
-    selected = Data(
-        x=graph.x,
-        edge_index=graph.edge_index,
-        edge_attr=getattr(graph, "edge_attr", None),
-        edge_id=graph.edge_id
-    )
-    return selected.to(device)
+    return select_model_graph(graph, node_features, edge_features).to(device)
 
 
 def build_model(config: ResolvedExperimentConfig, graph: Data) -> nn.Module:

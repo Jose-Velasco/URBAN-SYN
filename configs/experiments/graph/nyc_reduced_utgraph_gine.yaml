@@ -1,0 +1,53 @@
+# Both architectures share the same graph and Node2Vec cache.
+# Keep the GNN settings aligned with the corresponding physical graph.
+dataset:
+  type: reduced_utgraph
+  root: outputs/pyg/nyc_reduced_utgraph
+  train_sequences: fmm_scripts/outputs/urban_syn_ready/nyc_15s_enriched_moves_train_prepared_road_sequences.parquet
+  test_sequences: fmm_scripts/outputs/urban_syn_ready/nyc_15s_enriched_moves_test_prepared_road_sequences.parquet
+graph:
+  allow_self_loops: true
+node2vec:
+  embedding_dim: 64
+  walk_length: 80
+  walks_per_node: 100
+  context_size: 10
+  num_negative_samples: 5
+  negative_sampling_exponent: 0.75
+  p: 1.0
+  q: 1.0
+  epochs: 5
+  learning_rate: 0.01
+  batch_walks: 256
+  seed: 42
+  pretrained_embeddings: null
+model:
+  node_features:
+  - x
+  edge_features:
+  - edge_transition_prob
+  gnn:
+    architecture: gine
+    hidden_dim: 256
+    output_dim: 128
+    num_layers: 3
+    dropout: 0.45
+    activation: relu
+    normalization: layer
+    residual: true
+    gatv2:
+      heads: 4
+      concat: true
+      final_concat: true
+      attention_dropout: 0.5
+      add_self_loops: false
+    gine:
+      train_eps: true
+      eps: 0.0
+      mlp:
+        hidden_dim: 128
+        num_layers: 3
+        activation: relu
+        dropout: 0.45
+        normalization: layer_norm
+        plain_last: true

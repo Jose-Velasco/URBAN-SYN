@@ -26,7 +26,7 @@ from config_validation import (
     detect_pipeline, inside_project, read_yaml_mapping,
     validate_encoder_source, validate_pretraining_dependency,
     validate_published_encoder_reference, validate_source_graph,
-    validate_study_entry, validate_study_graph
+    validate_study_entry, validate_study_graph, validate_graph_variant
 )
 
 _read_yaml = read_yaml_mapping
@@ -60,7 +60,7 @@ class Submission:
     composed_config: dict[str, Any] | None = None
 
 
-def _compose(root: Path, config_dir: Path, preset: str) -> dict[str, Any]:
+def _compose(root: Path, config_dir: Path, preset: str, graph_variant: str | None = None) -> dict[str, Any]:
     """Load the standalone Hydra composer without requiring an HPC package."""
     source = root / "hpc/urban_syn/compose_experiment.py"
     spec = importlib.util.spec_from_file_location("urban_syn_hydra_composer", source)
@@ -69,7 +69,9 @@ def _compose(root: Path, config_dir: Path, preset: str) -> dict[str, Any]:
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    return module.compose_experiment(config_dir, preset)
+    if graph_variant is None:
+        return module.compose_experiment(config_dir, preset)
+    return module.compose_experiment(config_dir, preset, graph_variant)
 
 
 def _job_names(config: dict[str, Any]) -> tuple[str, str]:
@@ -181,7 +183,8 @@ def resolve_submission(
         if settings.composition is None:
             raise ValueError("Hydra entries require study.composition to name the config directory.")
         config_dir = _inside_project(settings.composition, root)
-        composed = _compose(root, config_dir, entry.preset)
+        composed = (_compose(root, config_dir, entry.preset, settings.graph_variant)
+                    if settings.graph_variant is not None else _compose(root, config_dir, entry.preset))
         path = _inside_project(config_dir / "base.yaml", root)
         job_name, pretrain_job_name = _job_names(composed)
     else:
@@ -191,6 +194,8 @@ def resolve_submission(
 
     data = composed if composed is not None else _read_yaml(path)
     pipeline = _pipeline(data, path)
+    if composed is None:
+        validate_graph_variant(data, root, settings.graph_variant)
     if settings.composition and pipeline == "link_pretrain":
         # Named link pretraining entries reference standalone training YAMLs.
         # Their resolved configs can also be snapshotted by the submitter.
@@ -198,6 +203,15 @@ def resolve_submission(
         graph = _read_yaml(_inside_project(data["paths"]["graph_config"], root))
         architecture = graph["model"]["gnn"]["architecture"]
         job_name = f"us-p-{architecture}-{data['pretraining']['objective']}"
+
+    if settings.graph_variant == "reduced_utgraph":
+        job_name = job_name.replace("us-", "us-ut-", 1)
+        pretrain_job_name = pretrain_job_name.replace("us-", "us-ut-", 1)
+        if data["tracking"]["tags"].get("profile") == "smoke":
+            if pipeline == "link_pretrain":
+                job_name += "-s"
+            elif pretrain_job_name:
+                pretrain_job_name += "-s"
 
     encoder_checkpoint = ""
     source_run = ""

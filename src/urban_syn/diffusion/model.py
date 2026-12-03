@@ -8,6 +8,8 @@ from .diff_util import (
 from dataclasses import dataclass
 from torch_geometric.data import Data
 from urban_syn.gnn.encoder import RoadGNNEncoder
+from urban_syn.gnn.encoding import encode_road_graph
+from urban_syn.graph.metadata import reduced_graph_identity
 from .road_ids import encode_transition_keys
 from .gradient_warmup import apply_gradient_warmup
 from collections.abc import Mapping
@@ -55,7 +57,7 @@ class Diff_RNTraj(nn.Module):
         road_encoder : RoadGNNEncoder
             Trainable road representation model.
         graph : Data
-            Physical road graph used to establish road IDs and valid transitions.
+            Road graph used to establish road IDs and valid transitions.
         similarity_chunk_size : int, default=128
             Number of predicted road vectors processed per similarity batch.
         """
@@ -70,6 +72,7 @@ class Diff_RNTraj(nn.Module):
 
         self.diff_model = diff_model
         self.road_encoder = road_encoder
+        self.reduced_graph_identity = reduced_graph_identity(graph)
         # Optional pretrained pair scorer. It is attached by the experiment
         # factory only when requested and never optimized in initial studies.
         self.connectivity_scorer: nn.Module | None = None
@@ -91,7 +94,7 @@ class Diff_RNTraj(nn.Module):
         # Model ID 0 is reserved for padding.
         self.register_buffer("edge_ids", graph.edge_id.long().clone())
 
-        # Represent each directed physical transition as an integer key.
+        # Represent each directed graph transition as an integer key.
         # These use the same one-based model IDs as the embedding table.
         src, dst = graph.edge_index.long() + 1 # pyright: ignore[reportOptionalMemberAccess]
         road_id_base = graph.num_nodes + 1 # pyright: ignore[reportOptionalOperand]
@@ -148,11 +151,7 @@ class Diff_RNTraj(nn.Module):
         if not torch.equal(graph.edge_id.to(self.edge_ids.device), self.edge_ids): # pyright: ignore[reportArgumentType]
             raise ValueError("Graph road ordering differs from the model mapping.")
 
-        return self.road_encoder(
-            graph.x,
-            graph.edge_index,
-            getattr(graph, "edge_attr", None),
-        )
+        return encode_road_graph(self.road_encoder, graph)
 
     def encode_roads(self, graph: Data) -> torch.Tensor:
         """Return diffusion road embeddings, including padding ID 0.

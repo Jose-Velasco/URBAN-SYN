@@ -14,6 +14,8 @@ import torch
 from torch import Tensor
 
 from .config import GraphSplitSettings, ResolvedLinkPretrainConfig
+from urban_syn.road_ids import road_ids_to_node_indices as map_road_ids
+from urban_syn.graph.metadata import copy_reduced_graph_metadata
 
 if TYPE_CHECKING:
     from torch_geometric.data import Data
@@ -33,43 +35,21 @@ class SplitSummary:
     isolated_message_nodes: int
 
 
-def graph_paths(config: ResolvedLinkPretrainConfig) -> tuple[Path, tuple[Path, Path]]:
-    """Resolve the road-network source and graph-cache paths.
+def graph_paths(config: ResolvedLinkPretrainConfig) -> tuple[Path, tuple[Path, ...]]:
+    """Return the primary graph source and cached topology files."""
+    from urban_syn.experiment.graph_preparation import experiment_graph_paths
 
-    Args:
-        config: Validated configuration with repository-root and graph paths.
-
-    Returns:
-        The source GeoPackage path and a pair of paths for the cached PyG
-        graph and feature preprocessor, respectively.
-    """
-    dataset = config.graph_settings["dataset"]
-    network = Path(dataset["network_path"]).expanduser()
-    cache = Path(dataset["root"]).expanduser()
-    root = config.project_root
-    network = (network if network.is_absolute() else root / network).resolve()
-    cache = (cache if cache.is_absolute() else root / cache).resolve()
-    processed = cache / "processed"
-    return network, (processed / "road_graph.pt", processed / "preprocessor.joblib")
+    paths = experiment_graph_paths(config)
+    return paths.sources[0], paths.processed
 
 
 def validate_graph_cache(config: ResolvedLinkPretrainConfig) -> None:
-    """Verify that the source road network and graph cache already exist.
+    """Check required graph files without rebuilding the shared cache."""
+    from urban_syn.experiment.graph_preparation import experiment_graph_paths
+    from urban_syn.graph.cache import require_files
 
-    Args:
-        config: Validated configuration identifying the network and cache.
-
-    Raises:
-        FileNotFoundError: If the network, graph, or preprocessor is missing.
-    """
-    network, cached = graph_paths(config)
-    missing = [path for path in (network, *cached) if not path.is_file()]
-    if missing:
-        details = "\n  - ".join(str(path) for path in missing)
-        raise FileNotFoundError(
-            f"Required road-network/cache files are missing:\n  - {details}\n"
-            "Build the shared road graph using the existing graph pipeline first."
-        )
+    paths = experiment_graph_paths(config)
+    require_files((*paths.sources, *paths.processed), "Required graph/cache files missing; run prepare-graph")
 
 
 def load_pretraining_graph(config: ResolvedLinkPretrainConfig) -> Data:
@@ -86,7 +66,6 @@ def load_pretraining_graph(config: ResolvedLinkPretrainConfig) -> Data:
     from urban_syn.gnn.config import GNNSettings
 
     GNNSettings.model_validate(config.graph_settings["model"]["gnn"])
-    validate_graph_cache(config)
     return load_experiment_graph(config, torch.device("cpu"))
 
 
@@ -185,14 +164,10 @@ def road_ids_to_node_indices(graph: Data, road_ids: Tensor) -> Tensor:
     road_ids = road_ids.to(dtype=torch.long, device="cpu")
     if road_ids.numel() == 0:
         return road_ids.clone()
-    ordered = graph.edge_id
-    positions = torch.searchsorted(ordered, road_ids)
-    # Missing IDs may be inserted after the last element. Clamp lookup
-    # positions before checking equality to avoid out-of-bounds indexing.
-    safe = positions.clamp(max=ordered.numel() - 1)
-    if not bool(torch.all((positions < ordered.numel()) & (ordered[safe] == road_ids))):
-        raise ValueError("Unknown road edge_id.")
-    return positions
+    try:
+        return map_road_ids(road_ids, graph.edge_id)
+    except ValueError as exc:
+        raise ValueError("Unknown road edge_id.") from exc
 
 
 class FullPositiveIndex:
@@ -358,6 +333,13 @@ def split_directed_graph(
         raise ValueError(
             "Link split yielded an empty train, validation, or test positive partition."
         )
+
+    # Restore node-aligned attributes from the unsplit graph. When node and
+    # edge counts match, PyG can classify auxiliary attributes as edge data.
+    # The isolation mask must never depend on the message-passing split.
+    for item in (train, val, test):
+        item.edge_id = graph.edge_id
+        copy_reduced_graph_metadata(graph, item)
 
     # PyG's ordinary val/test edge_index include extra context by default.
     # Strict transductive pretraining keeps all three on the train message graph.

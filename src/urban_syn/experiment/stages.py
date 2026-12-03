@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from .config import ResolvedExperimentConfig
-from .graph_preparation import graph_paths, graph_rebuild_sources
+from .graph_preparation import experiment_graph_paths
 from .stage import Stage
 
 
@@ -40,9 +40,8 @@ def _stage_map(config: ResolvedExperimentConfig) -> dict[str, Stage]:
         Stages with only pre-existing inputs listed as requirements.
     """
     paths = config.settings.paths
-    _, graph_network, _ = graph_paths(config)
-
-    graph_files = [paths.graph_config, graph_network, *graph_rebuild_sources(config)]
+    graph_cache = experiment_graph_paths(config)
+    graph_files = [paths.graph_config, *graph_cache.required_sources]
     training_files = [*graph_files, paths.train_sequences]
     encoder = config.settings.model.road_encoder
     if encoder.initialization == "pretrained" and config.settings.training.checkpoint.resume_from is None:
@@ -73,7 +72,7 @@ def _stage_map(config: ResolvedExperimentConfig) -> dict[str, Stage]:
         ),
         "prepare-graph": Stage(
             name="prepare-graph",
-            description="Reuse or build the PyG road graph and fitted preprocessor.",
+            description="Reuse or prepare the PyG graph and its base features.",
             required_files=_required_items(graph_files)
         ),
         "train": Stage(

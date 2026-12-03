@@ -8,6 +8,7 @@ from sklearn.pipeline import Pipeline
 from torch_geometric.data import Data, InMemoryDataset
 
 from urban_syn.graph.protocols import GraphBuilder
+from urban_syn.graph.cache import graph_cache_filenames
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ class RoadGraphDataset(InMemoryDataset):
         list[str]
             Cached graph and fitted scikit-learn pipeline filenames.
         """
-        return ["road_graph.pt", "preprocessor.joblib"]
+        return list(graph_cache_filenames("physical"))
 
     def process(self) -> None:
         """Construct and save the graph and fitted preprocessing pipeline."""

@@ -14,72 +14,14 @@ from math import ceil
 from pathlib import Path
 import torch
 from torch import Tensor
-import pandas as pd
 from torch.utils.data import DataLoader, Dataset, Sampler
-import numpy as np
 from .road_ids import edge_ids_to_model_ids
+from urban_syn.road_sequences import (
+    read_prepared_sequences as _read_sequences,
+    validate_prepared_sequence as _validate_sequence,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def _read_sequences(
-    path: Path,
-    min_points: int,
-) -> tuple[list[int], list[Tensor], list[Tensor], int]:
-    """Read valid prepared sequences and report the count excluded by length."""
-    frame = pd.read_parquet(
-        path,
-        columns=["fmm_id", "edge_ids", "rates", "num_points"],
-    )
-    fmm_ids: list[int] = []
-    # a list of list of road_ids
-    edge_sequences: list[Tensor] = []
-    # a list of list of rates for each corresponding road_id 
-    rate_sequences: list[Tensor] = []
-    filtered_count = 0
-
-    for fmm_id, edge_ids, rates, num_points in frame.itertuples(index=False, name=None):
-        length = int(num_points)
-        if length < min_points:
-            filtered_count += 1
-            continue
-
-        # edges = torch.as_tensor(edge_ids, dtype=torch.long)
-        # positions = torch.as_tensor(rates, dtype=torch.float32)
-
-        # Parquet may return read-only NumPy arrays. Create writable copies before
-        # converting to tensors to avoid sharing potentially immutable memory.
-        edges = torch.from_numpy(np.array(edge_ids, dtype=np.int64, copy=True))
-        positions = torch.from_numpy(np.array(rates, dtype=np.float32, copy=True))
-
-        _validate_sequence(fmm_id, edges, positions, length)
-
-        fmm_ids.append(int(fmm_id))
-        edge_sequences.append(edges)
-        rate_sequences.append(positions)
-
-    return fmm_ids, edge_sequences, rate_sequences, filtered_count
-
-
-def _validate_sequence(
-    fmm_id: int,
-    edge_ids: Tensor,
-    rates: Tensor,
-    expected_length: int,
-) -> None:
-    """Catch malformed sequences without cluttering the loading loop."""
-    if (
-        edge_ids.ndim != 1
-        or rates.ndim != 1
-        or len(edge_ids) != expected_length
-        or len(rates) != expected_length
-        or expected_length < 1
-    ):
-        raise ValueError(f"FMM trajectory {fmm_id} has inconsistent sequence lengths.")
-    if (edge_ids < 0).any():
-        raise ValueError(f"FMM trajectory {fmm_id} has a negative road edge_id.")
-    if not torch.isfinite(rates).all() or ((rates < 0) | (rates > 1)).any():
-        raise ValueError(f"FMM trajectory {fmm_id} has rates outside [0, 1].")
 
 
 class RoadSequenceDataset(Dataset[tuple[Tensor, Tensor]]):
@@ -101,9 +43,6 @@ class RoadSequenceDataset(Dataset[tuple[Tensor, Tensor]]):
         graph_edge_ids: Tensor,
         min_points: int = 1
         ):
-        if min_points < 1:
-            raise ValueError("min_points must be at least 1.")
-
         path = Path(parquet_path)
         self.fmm_ids, raw_ids, self._rates, self.filtered_count = _read_sequences(
             path, min_points
