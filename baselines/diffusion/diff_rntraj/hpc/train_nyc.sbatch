@@ -21,6 +21,14 @@
 #   sbatch --export=ALL,GENERATE_ONLY=1 hpc/train_nyc.sbatch
 # If repo/data/NYC/graph/road_embed.txt is missing (pipeline run locally only up to the graph
 # step, e.g. on a computer without an NVIDIA GPU), the job trains the road embedding first.
+#
+# Connectivity experiment change: spatial validity loss (L3, see the README). SPATIAL_LOSS picks the version.
+#   original  (default) the authors' L3: a count with no gradient, so the model never learns from it (every
+#             run so far). Outputs in repo/results/NYC/ and repo/generate_data/NYC/, as above.
+#   soft      L3 with a gradient. Outputs in repo/results/NYC_soft/ and repo/generate_data/NYC_soft/.
+#   sbatch --export=ALL,SPATIAL_LOSS=soft hpc/train_nyc.sbatch
+# RUN_NAME replaces the folder name (e.g. to keep an existing model:  --export=ALL,RUN_NAME=NYC_original_2);
+# the soft L3's settings go in as extra arguments, e.g.  sbatch --export=ALL,SPATIAL_LOSS=soft hpc/train_nyc.sbatch --spatial_weight 0.1
 
 set -eo pipefail
 # Paths below (repo/, diffrntraj.sif, logs/) are relative to the folder the job was submitted from.
@@ -56,6 +64,16 @@ if ! container python -c "import torch; torch.zeros(1).cuda()" >/dev/null 2>&1; 
 fi
 hms() { printf '%dh %02dm %02ds' $(($1 / 3600)) $(($1 % 3600 / 60)) $(($1 % 60)); }
 
+# Connectivity experiment change: L3 version and its model / output folder name
+SPATIAL_LOSS=${SPATIAL_LOSS:-original}
+case "$SPATIAL_LOSS" in
+    original) RUN_NAME=${RUN_NAME:-NYC} ;;
+    soft) RUN_NAME=${RUN_NAME:-NYC_soft} ;;
+    *) echo "SPATIAL_LOSS must be original or soft, not '$SPATIAL_LOSS'"; exit 1 ;;
+esac
+echo "L3: $SPATIAL_LOSS, model repo/results/$RUN_NAME/, trajectories repo/generate_data/$RUN_NAME/"
+SPATIAL=(--spatial_loss "$SPATIAL_LOSS" --run_name "$RUN_NAME")
+
 # Road embedding, only if it wasn't made locally (train_road_embed.py, same settings as the pipeline).
 if [ ! -f repo/data/NYC/graph/road_embed.txt ]; then
     echo "[$(now)] repo/data/NYC/graph/road_embed.txt is missing: training the road embedding"
@@ -66,19 +84,19 @@ fi
 
 START=$SECONDS
 if [ "${GENERATE_ONLY:-0}" = 1 ]; then
-    [ -f repo/results/NYC/val-best-model.pt ] || { echo "GENERATE_ONLY=1 but repo/results/NYC/val-best-model.pt is missing"; exit 1; }
-    echo "[$(now)] GENERATE_ONLY=1: skipping training, using repo/results/NYC/val-best-model.pt"
+    [ -f "repo/results/$RUN_NAME/val-best-model.pt" ] || { echo "GENERATE_ONLY=1 but repo/results/$RUN_NAME/val-best-model.pt is missing"; exit 1; }
+    echo "[$(now)] GENERATE_ONLY=1: skipping training, using repo/results/$RUN_NAME/val-best-model.pt"
 else
     echo "[$(now)] training"
-    container python multi_main.py --dataset NYC --epochs 1000 "$@"
+    container python multi_main.py --dataset NYC --epochs 1000 "${SPATIAL[@]}" "$@"
 fi
 TRAIN_S=$((SECONDS - START))
 echo "[$(now)] training done in $(hms $TRAIN_S)"
 
-# generate_data.py appends to generate_data/NYC/<length>.txt, so clear old output first.
+# generate_data.py appends to generate_data/<name>/<length>.txt, so clear old output first.
 echo "[$(now)] generating trajectories"
-rm -rf repo/generate_data/NYC
-container python generate_data.py --dataset NYC --epochs 1000 "$@"
+rm -rf "repo/generate_data/$RUN_NAME"
+container python generate_data.py --dataset NYC --epochs 1000 "${SPATIAL[@]}" --out_name "$RUN_NAME" "$@"
 GEN_S=$((SECONDS - START - TRAIN_S))
 echo "[$(now)] generation done in $(hms $GEN_S)"
 
@@ -86,6 +104,6 @@ TOTAL_S=$((SECONDS - START))
 echo "[$(now)] total (training + generation): $(hms $TOTAL_S)"
 
 # One line per run, kept next to the model so the times can be compared later.
-TIMES=repo/results/NYC/run_times.txt
+TIMES=repo/results/$RUN_NAME/run_times.txt
 [ -f "$TIMES" ] || echo "finished,job_id,gpu,options,training,generation,total" > "$TIMES"
-echo "$(now),${SLURM_JOB_ID:-none},$GPU,\"$*\",$(hms $TRAIN_S),$(hms $GEN_S),$(hms $TOTAL_S)" >> "$TIMES"
+echo "$(now),${SLURM_JOB_ID:-none},$GPU,\"--spatial_loss $SPATIAL_LOSS $*\",$(hms $TRAIN_S),$(hms $GEN_S),$(hms $TOTAL_S)" >> "$TIMES"

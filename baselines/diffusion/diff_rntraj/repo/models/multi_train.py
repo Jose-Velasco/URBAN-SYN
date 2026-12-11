@@ -42,6 +42,10 @@ def train(model, spatial_A_trans, SE, all_eids, all_rates, optimizer, log_vars, 
     epoch_const_loss = 0
     epoch_diff_loss = 0
     epoch_x0_loss = 0
+    # Connectivity experiment change: L3 settings (models/diff_util.py) and two logged shares
+    spatial = {k: parameters[k] for k in ('spatial_loss', 'spatial_weight', 'spatial_topk', 'spatial_tau') if k in parameters}
+    epoch_invalid = 0
+    epoch_same_road = 0
 
     all_length = []
     shuffle_all_eids, shuffle_all_rates = {}, {}
@@ -78,9 +82,12 @@ def train(model, spatial_A_trans, SE, all_eids, all_rates, optimizer, log_vars, 
         spatial_A_trans = torch.as_tensor(spatial_A_trans, dtype=torch.long).to(device)
         curr_time = time.time()
         optimizer.zero_grad()
-        diff_loss, const_loss, x0_loss = model(spatial_A_trans, SE, src_eid_seqs, src_rate_seqs)  # T, B, id_size   and    T, B, 1
-        
-        ttl_loss = diff_loss + const_loss + x0_loss 
+        # diff_loss, const_loss, x0_loss = model(spatial_A_trans, SE, src_eid_seqs, src_rate_seqs)  # T, B, id_size   and    T, B, 1
+        # Connectivity experiment change: const_loss is L3: the authors' count (no gradient) for 'original',
+        # spatial_weight * soft L3 for 'soft'
+        diff_loss, const_loss, x0_loss, stats = model(spatial_A_trans, SE, src_eid_seqs, src_rate_seqs, **spatial)
+
+        ttl_loss = diff_loss + const_loss + x0_loss
 
         curr_time = time.time()
         ttl_loss.backward()
@@ -91,8 +98,12 @@ def train(model, spatial_A_trans, SE, all_eids, all_rates, optimizer, log_vars, 
         epoch_const_loss += const_loss.item()
         epoch_diff_loss += diff_loss.item()
         epoch_x0_loss += x0_loss.item()
-        
-    return log_vars, epoch_ttl_loss / cnt, epoch_const_loss / cnt, epoch_diff_loss / cnt, epoch_x0_loss / cnt
+        epoch_invalid += stats['invalid']
+        epoch_same_road += stats['same_road']
+
+    # return log_vars, epoch_ttl_loss / cnt, epoch_const_loss / cnt, epoch_diff_loss / cnt, epoch_x0_loss / cnt
+    return log_vars, epoch_ttl_loss / cnt, epoch_const_loss / cnt, epoch_diff_loss / cnt, epoch_x0_loss / cnt, \
+        epoch_invalid / cnt, epoch_same_road / cnt
 
 
 def generate_data(model, spatial_A_trans, rn_dict, parameters, SE):
@@ -110,7 +121,10 @@ def generate_data(model, spatial_A_trans, rn_dict, parameters, SE):
     # Change for Diff-RNTraj (NYC): NYC length distribution (trajectories of 20-100 roads, from the converter)
     if parameters.dataset == "NYC":
         # Change for Diff-RNTraj (NYC): generate as many trajectories per length as gen_train/ has
-        length2num = np.load("./data/NYC/gen_test/length_distri.npy")
+        # length2num = np.load("./data/NYC/gen_test/length_distri.npy")
+        # Change for Diff-RNTraj (NYC): as many trajectories per length as <data_dir>/<lengths>/ has
+        # (generate_data.py --lengths: gen_test, the default, or gen_train)
+        length2num = np.load(parameters.length_file)
         start_length, end_length = 20, 100
     # batchsize=1
     traj_all_num = int(length2num.sum())
@@ -132,7 +146,11 @@ def generate_data(model, spatial_A_trans, rn_dict, parameters, SE):
                     _curr_batch = 256
                 else:
                     _curr_batch = curr_batch
-                ids, rates = model.generate_data(spatial_A_trans, SE, _curr_batch, curr_length, parameters.pre_trained_dim)
+                # ids, rates = model.generate_data(spatial_A_trans, SE, _curr_batch, curr_length, parameters.pre_trained_dim)
+                # Connectivity experiment change: road decoding, argmax or graph (generate_data.py --decode)
+                ids, rates = model.generate_data(spatial_A_trans, SE, _curr_batch, curr_length, parameters.pre_trained_dim,
+                                                 parameters.get('decode', 'argmax'), parameters.get('decode_topk', 8),
+                                                 parameters.get('decode_tau', 0.1), parameters.get('decode_penalty', 1e3))
                 rates[rates>1]=1
                 rates[rates<-1]=-1
                 rates = (rates + 1) / 2
@@ -144,4 +162,9 @@ def generate_data(model, spatial_A_trans, rn_dict, parameters, SE):
                 # program after the first batch of any length needing more than 256 trajectories.
             # print(output_seqs)
         # exit()
+    # Connectivity experiment change: how often graph decoding had to keep a non-UTGraph move
+    stats = getattr(model, 'decode_stats', None)
+    if stats and stats['moves']:
+        print('graph decoding: {:,} of {:,} moves kept although not UTGraph edges ({:.2%}; no valid path among '
+              'the candidates)'.format(stats['invalid_kept'], stats['moves'], stats['invalid_kept'] / stats['moves']))
 

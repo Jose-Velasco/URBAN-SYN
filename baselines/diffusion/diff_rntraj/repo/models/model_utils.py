@@ -127,7 +127,10 @@ def toseq(rn_dict, rids, rates, parameters, save_txt_num = 0):
     trg_len = rids.size(0)
     seqs = torch.zeros(trg_len, batch_size, 2).to("cuda:0")
     # traj_save_path = '/data/WeiTongLong/code/traj_gen/generate_data/chengdu/wo_spatial_loss/'
-    traj_save_path = './generate_data/{}/'.format(parameters.dataset)
+    # traj_save_path = './generate_data/{}/'.format(parameters.dataset)
+    # Change for Diff-RNTraj (NYC): output folder generate_data/<out_name>/ (generate_data.py --out_name;
+    # the dataset name by default, as before)
+    traj_save_path = './generate_data/{}/'.format(parameters.get('out_name') or parameters.dataset)
     if not os.path.exists(traj_save_path):
         os.makedirs(traj_save_path)
     with open(traj_save_path + str(save_txt_num) +".txt", 'a+') as f:

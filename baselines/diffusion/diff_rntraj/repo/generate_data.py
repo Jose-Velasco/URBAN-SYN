@@ -47,8 +47,33 @@ if __name__ == '__main__':
     parser.add_argument('--beta_end', type=float, default=0.02, help='max beta')
     parser.add_argument('--pre_trained_dim', type=int, default=64, help='pre-trained dim of the road segment')
     parser.add_argument('--rdcl', type=int, default=10, help='stack layers on the denoise network')
-    
-    
+    # Connectivity experiment change: multi_main.py's L3 options, accepted (unused) so both scripts take the same
+    # arguments
+    parser.add_argument('--spatial_loss', choices=['original', 'soft'], default='original', help='as in multi_main.py (unused here)')
+    parser.add_argument('--spatial_weight', type=float, default=1.0, help='as in multi_main.py (unused here)')
+    parser.add_argument('--spatial_topk', type=int, default=8, help='as in multi_main.py (unused here)')
+    parser.add_argument('--spatial_tau', type=float, default=0.1, help='as in multi_main.py (unused here)')
+    # Change for Diff-RNTraj (NYC): data, model and output folders, and whose length distribution to follow
+    parser.add_argument('--data_dir', type=str, default=None, help='data folder (default ./data/NYC/ for NYC)')
+    parser.add_argument('--run_name', type=str, default=None, help='model folder results/<run_name>/ (default: the dataset name)')
+    parser.add_argument('--out_name', type=str, default=None, help='output folder generate_data/<out_name>/ (default: the dataset name)')
+    parser.add_argument('--lengths', choices=['gen_test', 'gen_train'], default='gen_test',
+                        help="NYC: generate as many trajectories per length as this part of the data has")
+    # Connectivity experiment change: road decoding, 'argmax' (the original) or 'graph' (Viterbi, models/diff_util.py)
+    parser.add_argument('--decode', choices=['argmax', 'graph'], default='argmax',
+                        help="'argmax' = the original (most similar road per point), 'graph' = the most similar "
+                             "road sequence that moves only along UTGraph edges (Viterbi)")
+    parser.add_argument('--decode_topk', type=int, default=8, help='candidate roads per point for --decode graph')
+    parser.add_argument('--decode_tau', type=float, default=0.1, help='softmax temperature (on cosine similarity) for --decode graph')
+    parser.add_argument('--decode_penalty', type=float, default=1e3,
+                        help='cost of a move that is not a UTGraph edge for --decode graph (0 = argmax)')
+    # Connectivity experiment change: warm-up options (unused here) and the road embedding file, which must be the one
+    # the model was trained with
+    parser.add_argument('--spatial_start', type=int, default=0, help='as in multi_main.py (unused here)')
+    parser.add_argument('--spatial_ramp', type=int, default=0, help='as in multi_main.py (unused here)')
+    parser.add_argument('--road_embed', type=str, default='road_embed.txt', help="road embedding file in <data_dir>/graph/ (default road_embed.txt; e.g. road_embed_w2.txt from train_road_embed.py --window-size 2 --output-name road_embed_w2.txt)")
+
+
     opts = parser.parse_args()
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -128,7 +153,9 @@ if __name__ == '__main__':
             # 'id_size':41493+1,
             # Change for Diff-RNTraj (NYC): number of model roads read from the converted data (+1 padding),
             # so it stays right when the data is rebuilt (e.g. bus/car/taxi only)
-            'id_size':len(json.load(open('./data/NYC/extra_file/new2raw_rid.json'))) + 1,
+            # 'id_size':len(json.load(open('./data/NYC/extra_file/new2raw_rid.json'))) + 1,
+            # Change for Diff-RNTraj (NYC): from --data_dir when given
+            'id_size':len(json.load(open(os.path.join(opts.data_dir or './data/NYC/', 'extra_file/new2raw_rid.json')))) + 1,
             'n_epochs':opts.epochs,
             'batch_size':opts.batch_size,
             'learning_rate':opts.lr,
@@ -170,6 +197,18 @@ if __name__ == '__main__':
     # Change for Diff-RNTraj (NYC): NYC data from fmm_scripts/diffrntraj_version/run_diffrntraj_pipeline.py (run from this folder)
     elif opts.dataset == 'NYC':
         path_dir = './data/NYC/'
+    # Change for Diff-RNTraj (NYC): --data_dir replaces the data folder (e.g. ./data/NYC_5s/), and the
+    # output folder and length distribution go with the other settings (used by multi_train.generate_data
+    # and model_utils.toseq)
+    if opts.data_dir:
+        path_dir = os.path.join(opts.data_dir, '')
+    args.update({'out_name': opts.out_name or opts.dataset,
+                 'length_file': path_dir + opts.lengths + '/length_distri.npy'})
+    # Connectivity experiment change: road decoding settings (used by multi_train.generate_data)
+    args.update({'decode': opts.decode, 'decode_topk': opts.decode_topk, 'decode_tau': opts.decode_tau,
+                 'decode_penalty': opts.decode_penalty})
+    print('road decoding:', opts.decode, '' if opts.decode == 'argmax' else
+          '(top {}, tau {}, penalty {})'.format(opts.decode_topk, opts.decode_tau, opts.decode_penalty))
 
 
     extra_info_dir = path_dir + "extra_file/"
@@ -177,10 +216,14 @@ if __name__ == '__main__':
     # UTG_file = path_dir + 'graph/graph_A.csv'
     # Change for Diff-RNTraj (NYC): read the UTGraph from the edge list, not the dense graph_A.csv
     UTG_file = path_dir + 'graph/graph_edge.edgelist'
-    pre_trained_road = path_dir + 'graph/road_embed.txt'
-                
-                
-    model_save_path = './results/'+opts.dataset + '/'
+    # pre_trained_road = path_dir + 'graph/road_embed.txt'
+    # Connectivity experiment change: --road_embed picks the file (the one the model was trained with)
+    pre_trained_road = path_dir + 'graph/' + opts.road_embed
+
+
+    # model_save_path = './results/'+opts.dataset + '/'
+    # Change for Diff-RNTraj (NYC): results/<run_name>/ (the dataset name by default, as before)
+    model_save_path = './results/' + (opts.run_name or opts.dataset) + '/'
     create_dir(model_save_path)
 
     # spatial embedding
@@ -222,14 +265,18 @@ if __name__ == '__main__':
     print('model', str(model))
     
 
-    model_path = './results/{}/'.format(args.dataset)
+    # model_path = './results/{}/'.format(args.dataset)
+    # Change for Diff-RNTraj (NYC): the model of --run_name
+    model_path = model_save_path
     model.load_state_dict(torch.load(model_path + 'val-best-model.pt'))
+    print('model', model_path + 'val-best-model.pt', '-> generate_data/' + args.out_name + '/, lengths of', args.length_file)
     # Change for Diff-RNTraj (NYC): toseq() appends to generate_data/NYC/<length>.txt, so a second run
     # would add its trajectories to the old ones. Start from an empty folder (NYC only; Porto/Chengdu
     # keep the authors' sample outputs).
     if args.dataset == 'NYC':
         import shutil
-        out_dir = './generate_data/{}/'.format(args.dataset)
+        # out_dir = './generate_data/{}/'.format(args.dataset)
+        out_dir = './generate_data/{}/'.format(args.out_name)
         if os.path.isdir(out_dir):
             shutil.rmtree(out_dir)
             print('removed old output in', out_dir)
